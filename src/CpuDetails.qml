@@ -165,7 +165,7 @@ Flickable {
                             [qsTr("L3 cache"), root.hello.l3 && root.hello.ccds ? qsTr("%1 × %2").arg(root.hello.ccds.length).arg(root.hello.l3.replace("K", "") >= 1024 ? (root.hello.l3.replace("K", "") / 1024) + " MB" : root.hello.l3) : "—"],
                             [qsTr("Logical processors"), "" + (root.hello.threads || "—")],
                             [qsTr("Virtualization"), root.hello.virtualization ? qsTr("Supported") : qsTr("Not available")],
-                            [qsTr("CCDs"), root.hello.ccds ? "" + root.hello.ccds.length : "—"],
+                            [root.hello.cpu_group === "Cluster" ? qsTr("Clusters") : root.hello.cpu_group === "CCD" ? qsTr("CCDs") : qsTr("L3 groups"), root.hello.ccds ? "" + root.hello.ccds.length : "—"],
                             [qsTr("Frequency driver"), root.hello.cpu_driver || "—"],
                             [qsTr("Governor"), root.hello.cpu_governor || "—"],
                             [qsTr("Energy preference"), root.hello.cpu_epp || "—"],
@@ -213,10 +213,20 @@ Flickable {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 title: qsTr("Core power")
-                note: qsTr("all 16 cores, last 2 min")
+                note: qsTr("all %1 cores, last 2 min").arg(root.cores.length)
                 value: F.watts(root.sum(root.cpu.core_w))
+                Text {
+                    anchors.centerIn: parent
+                    visible: !root.cpu.core_w
+                    width: parent.width - 40
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: qsTr("This CPU doesn't report power per core.")
+                    color: S.dim; font.pixelSize: 13
+                }
                 Graph {
                     anchors.fill: parent
+                    visible: !!root.cpu.core_w
                     values: root.hist.coresPower || []
                     maximum: 140
                     color: S.gpu
@@ -228,7 +238,7 @@ Flickable {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 title: qsTr("Temperature")
-                note: qsTr("Tctl, last 2 min")
+                note: root.hello.cpu_group === "CCD" ? qsTr("Tctl, last 2 min") : qsTr("last 2 min")
                 value: F.temp(root.cpu.temp_c)
                 valueColor: root.cpu.temp_c > 90 ? S.bad : S.text
                 Graph {
@@ -256,7 +266,7 @@ Flickable {
                     Layout.fillWidth: true
                     Layout.topMargin: 6
                     spacing: 14
-                    Text { text: (root.hello.cpu_model || "").indexOf("AMD") >= 0 ? qsTr("CCD %1").arg(ccdSection.index) : qsTr("Cores"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    Text { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(ccdSection.index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(ccdSection.index) : qsTr("Cores"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                     Text {
                         text: qsTr("%1 cores · %2 threads · one shared L3 cache").arg(ccdSection.stats.cores).arg(ccdSection.stats.threads)
                         color: S.dim; font.pixelSize: 12

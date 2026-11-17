@@ -18,6 +18,8 @@ Flickable {
     readonly property var hello: host ? host.hello : ({})
     readonly property var info: hello.gpu || ({})
     readonly property bool nvidia: info.vendor === "nvidia"
+    readonly property bool tegra: info.vendor === "tegra"
+    readonly property bool amd: !nvidia && !tegra
     readonly property bool unified: info.unified !== false
     readonly property var hist: host ? host.histories : ({})
     readonly property int offset: host ? host.sampleCount : 0
@@ -25,6 +27,8 @@ Flickable {
     readonly property var gpuProcs: (sample.processes || []).filter(function (p) { return p.gpu_mem || p.gpu })
                                       .sort(function (a, b) { return (b.gpu_mem || 0) - (a.gpu_mem || 0) || (b.gpu || 0) - (a.gpu || 0) })
     readonly property bool hasPower: gpu.power_w !== null && gpu.power_w !== undefined
+    readonly property real powerScale: tegra ? Math.max(10, (gpu.cap_w || 25) * 1.2)
+                                     : unified ? Math.max(140, gpu.cap_w || 0) : Math.max(10, (gpu.cap_w || 100) * 1.1)
 
     // Seconds each throttle reason was active over the history window.
     readonly property var throttleSeconds: {
@@ -37,6 +41,7 @@ Flickable {
     }
 
     function clockLevels(row) {
+        if (row.asleep) return row.max ? qsTr("asleep · max %1").arg(F.mhz(row.max)) : qsTr("asleep")
         if (row.levels && row.levels.length) return row.levels.join(" · ")
         if (row.max) return qsTr("max %1").arg(F.mhz(row.max))
         return ""
@@ -66,24 +71,46 @@ Flickable {
                 Stat { label: qsTr("Busy"); value: F.pct(root.gpu.busy); color: S.gpu }
                 Stat { label: qsTr("Shader clock"); value: F.mhz(root.gpu.mhz) }
                 Stat {
-                    visible: !root.nvidia
+                    visible: root.amd
                     label: qsTr("Edge · graphics · SoC")
                     value: qsTr("%1 · %2 · %3").arg(F.temp(root.gpu.temp_c)).arg(F.temp(root.gpu.temp_gfx_c)).arg(F.temp(root.gpu.temp_soc_c))
                 }
                 Stat { visible: root.nvidia; label: qsTr("Temperature"); value: F.temp(root.gpu.temp_c) }
-                Stat { visible: root.nvidia; label: qsTr("Fan"); value: F.pct(root.gpu.fan) }
-                Stat { visible: root.nvidia; label: qsTr("Performance state"); value: root.gpu.pstate || "—" }
-                Stat { visible: !root.nvidia; label: qsTr("Graphics power"); value: F.watts(root.gpu.gfx_w) }
                 Stat {
+                    visible: root.tegra
+                    label: qsTr("GPU · CPU · junction")
+                    value: qsTr("%1 · %2 · %3").arg(F.temp(root.gpu.temp_c)).arg(F.temp(root.gpu.temp_cpu_c)).arg(F.temp(root.gpu.temp_tj_c))
+                }
+                Stat {
+                    visible: root.nvidia || root.tegra
+                    label: qsTr("Fan")
+                    value: root.gpu.fan_rpm ? qsTr("%1 · %2 rpm").arg(F.pct(root.gpu.fan)).arg(F.num(root.gpu.fan_rpm)) : F.pct(root.gpu.fan)
+                }
+                Stat { visible: root.nvidia; label: qsTr("Performance state"); value: root.gpu.pstate || "—" }
+                Stat { visible: root.tegra; label: qsTr("Power mode"); value: root.gpu.power_mode || "—" }
+                Stat { visible: root.amd; label: qsTr("Graphics power"); value: F.watts(root.gpu.gfx_w) }
+                // A Jetson's INA3221 rails: the module's input first, then
+                // CPU, GPU and vision engines together, then the rest of the SoC.
+                Repeater {
+                    model: root.tegra ? (root.gpu.rails || []) : []
+                    delegate: Stat {
+                        required property var modelData
+                        label: modelData.name
+                        value: F.watts(modelData.w)
+                    }
+                }
+                Stat {
+                    visible: !root.tegra
                     label: root.unified ? qsTr("Whole chip") : qsTr("Board power")
                     value: root.hasPower ? (root.gpu.cap_w ? qsTr("%1 / %2").arg(F.watts(root.gpu.power_w)).arg(F.watts(root.gpu.cap_w)) : F.watts(root.gpu.power_w))
                                          : qsTr("no sensor")
                 }
                 Stat {
-                    label: root.nvidia ? qsTr("Encode · decode") : qsTr("Media engine")
+                    label: root.nvidia ? qsTr("Encode · decode") : root.tegra ? qsTr("Video engines awake") : qsTr("Media engine")
                     value: root.nvidia ? qsTr("%1 · %2").arg(F.pct(root.gpu.enc)).arg(F.pct(root.gpu.dec)) : F.pct(root.gpu.media)
                 }
                 Stat {
+                    visible: !root.tegra
                     label: root.unified ? qsTr("GPU memory") : qsTr("VRAM")
                     value: root.unified ? F.bytes(root.gpuMemUsed) : qsTr("%1 / %2").arg(F.bytes(root.mem.vram_used)).arg(F.bytes(root.mem.vram_total, 0))
                     color: S.gpu
@@ -95,7 +122,7 @@ Flickable {
                     value: qsTr("%1 · %2").arg(F.rate(root.gpu.pcie_rx_bps)).arg(F.rate(root.gpu.pcie_tx_bps))
                 }
                 Stat {
-                    visible: !root.nvidia
+                    visible: root.amd
                     label: qsTr("Memory traffic")
                     value: root.gpu.dram_read_mbs === undefined || root.gpu.dram_read_mbs === null ? "—"
                          : qsTr("%1 GB/s").arg(F.num((root.gpu.dram_read_mbs + root.gpu.dram_write_mbs) / 1000, 1))
@@ -114,7 +141,7 @@ Flickable {
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
                 title: qsTr("Busy")
-                note: root.nvidia ? qsTr("with decode as the line") : qsTr("with media engine as the line")
+                note: root.nvidia ? qsTr("with decode as the line") : root.tegra ? qsTr("with video engines awake as the line") : qsTr("with media engine as the line")
                 value: F.pct(root.gpu.busy)
                 valueColor: S.gpu
                 Graph {
@@ -148,14 +175,15 @@ Flickable {
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
                 title: qsTr("Power")
-                note: root.unified ? qsTr("whole chip, with graphics as the line") : qsTr("GPU board")
+                note: root.tegra ? qsTr("whole module, with the CPU · GPU · CV rail as the line")
+                    : root.unified ? qsTr("whole chip, with graphics as the line") : qsTr("GPU board")
                 value: root.hasPower ? F.watts(root.gpu.power_w) : "—"
                 Graph {
                     anchors.fill: parent
                     visible: root.hasPower
                     values: root.host ? root.host.powerHistory : []
                     values2: root.unified ? (root.hist.gfxPower || []) : []
-                    maximum: root.unified ? Math.max(140, root.gpu.cap_w || 0) : Math.max(10, (root.gpu.cap_w || 100) * 1.1)
+                    maximum: root.powerScale
                     color: S.text
                     color2: S.gpu
                     frameColor: S.frame
@@ -172,7 +200,29 @@ Flickable {
                     color: S.dim; font.pixelSize: 13
                 }
             }
+            // A Jetson shows nothing about memory traffic without root, so
+            // its fourth graph is temperature, which decides its clocks.
             Panel {
+                visible: root.tegra
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.preferredHeight: 190
+                title: qsTr("Temperature")
+                note: qsTr("GPU, with CPU as the line")
+                value: F.temp(root.gpu.temp_c)
+                Graph {
+                    anchors.fill: parent
+                    values: root.hist.gpuTemp || []
+                    values2: root.hist.cpuTemp || []
+                    maximum: 105
+                    color: S.temperature
+                    color2: S.cpu
+                    frameColor: S.frame
+                    offset: root.offset
+                }
+            }
+            Panel {
+                visible: !root.tegra
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
@@ -217,7 +267,7 @@ Flickable {
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
                 title: qsTr("Clocks")
-                note: root.nvidia ? qsTr("now, and each one's maximum") : qsTr("now, and the steps the driver can choose")
+                note: root.amd ? qsTr("now, and the steps the driver can choose") : qsTr("now, and each one's maximum")
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 7
@@ -347,14 +397,15 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 64 + Math.max(1, root.gpuProcs.length) * 26
             title: qsTr("GPU by process")
-            note: root.nvidia ? qsTr("every process on the card") : qsTr("your own processes; others need root to read")
-            value: root.unified ? qsTr("%1 GTT · %2 VRAM").arg(F.bytes(root.mem.gtt_used)).arg(F.bytes(root.mem.vram_used))
+            note: root.nvidia ? qsTr("every process on the card") : root.tegra ? qsTr("needs root on a Jetson") : qsTr("your own processes; others need root to read")
+            value: root.tegra ? "" : root.unified ? qsTr("%1 GTT · %2 VRAM").arg(F.bytes(root.mem.gtt_used)).arg(F.bytes(root.mem.vram_used))
                                 : qsTr("%1 of %2 VRAM").arg(F.bytes(root.mem.vram_used)).arg(F.bytes(root.mem.vram_total, 0))
             valueColor: S.gpu
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
                 RowLayout {
+                    visible: !root.tegra
                     Layout.fillWidth: true
                     Layout.preferredHeight: 22
                     spacing: 8
@@ -374,7 +425,11 @@ Flickable {
                 }
                 Text {
                     visible: root.gpuProcs.length === 0
-                    text: root.nvidia ? qsTr("No process is using the GPU.") : qsTr("No process of yours holds GPU memory.")
+                    text: root.nvidia ? qsTr("No process is using the GPU.")
+                        : root.tegra ? qsTr("Jetson's GPU driver (nvgpu) shows which processes use the GPU only to root, so halo can't list them.")
+                        : qsTr("No process of yours holds GPU memory.")
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
                     color: S.dim; font.pixelSize: 12
                     Layout.topMargin: 4
                 }

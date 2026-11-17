@@ -153,7 +153,7 @@ Panel {
                 ColumnLayout {
                     spacing: 0
                     Layout.preferredWidth: 72
-                    Text { text: (root.hello.cpu_model || "").indexOf("AMD") >= 0 ? qsTr("CCD %1").arg(index) : qsTr("Cores"); color: S.dim; font.pixelSize: 11 }
+                    Text { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(index) : qsTr("Cores"); color: S.dim; font.pixelSize: 11 }
                     Text {
                         text: F.mhz(root.cpu.ccd_mhz ? root.cpu.ccd_mhz[index] : null)
                         color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold

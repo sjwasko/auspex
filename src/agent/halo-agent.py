@@ -29,7 +29,10 @@ UID = os.getuid()
 def read(path, default=None):
     try:
         with open(path, "rb") as f:
-            return f.read().decode("utf-8", "replace").strip()
+            data = f.read()
+        # A sensor that is powered off can answer EAGAIN, which a buffered
+        # read reports as None rather than raising.
+        return data.decode("utf-8", "replace").strip() if data is not None else default
     except OSError:
         return default
 
@@ -293,6 +296,206 @@ class Nvidia:
         return out
 
 
+class Tegra:
+    """NVIDIA Jetson modules. Their GPU is part of the SoC and is driven by
+    nvgpu rather than the desktop driver, so NVML says little; everything
+    here comes from sysfs and needs no root. Memory is shared with the CPU,
+    and nvgpu shows per-process GPU memory only to root."""
+
+    ENGINES = {"nvdec": "Video decode", "nvenc": "Video encode", "nvjpg": "JPEG", "vic": "Compositor (VIC)",
+               "ofa": "Optical flow", "pva": "Vision (PVA)", "nvdla": "DLA"}
+    # GPU generation per device-tree name, with CUDA cores per TPC.
+    GPUS = {"ga10b": ("Ampere GA10B", 256), "gv11b": ("Volta GV11B", 128), "gp10b": ("Pascal GP10B", 128),
+            "gm20b": ("Maxwell GM20B", 128)}
+    THROTTLES = ["Thermal (CPU)", "Thermal (GPU)", "Thermal (SoC)", "Thermal (CV)", "Hot surface", "Overcurrent"]
+
+    def __init__(self):
+        gpu = next(iter(sorted(glob.glob("/sys/class/devfreq/*.gpu")) + sorted(glob.glob("/sys/class/devfreq/*.gv11b"))), None)
+        if not gpu:
+            raise OSError("no Tegra GPU")
+        self.devfreq = gpu
+        self.device = os.path.realpath(gpu + "/device")
+        if read(self.device + "/load") is None:
+            raise OSError("no GPU load")
+        self.levels = sorted(int(f) // 1000000 for f in (read(gpu + "/available_frequencies") or "").split())
+        self.engines = []
+        counts = {}
+        for d in sorted(glob.glob("/sys/class/devfreq/*")):
+            kind = d.rsplit(".", 1)[-1]
+            if d == gpu or kind not in self.ENGINES:
+                continue
+            counts[kind] = counts.get(kind, 0) + 1
+            self.engines.append([kind, d, os.path.realpath(d + "/device")])
+        seen = {}
+        for engine in self.engines:
+            kind = engine[0]
+            seen[kind] = seen.get(kind, 0) + 1
+            engine.append(self.ENGINES[kind] + (" %d" % (seen[kind] - 1) if counts[kind] > 1 else ""))
+        # INA3221 rails: in<N>_label names the rail, curr<N>_input its current.
+        self.rails = []
+        for mon in glob.glob("/sys/class/hwmon/hwmon*"):
+            if read(mon + "/name") != "ina3221":
+                continue
+            for label in sorted(glob.glob(mon + "/in*_label")):
+                n = re.search(r"in(\d+)_label", label).group(1)
+                name = read(label)
+                if name and os.path.exists("%s/curr%s_input" % (mon, n)) and "sum" not in name:
+                    self.rails.append((name, "%s/in%s_input" % (mon, n), "%s/curr%s_input" % (mon, n)))
+        # The rail feeding the whole module comes first: VDD_IN on Orin, POM_5V_IN on Xavier.
+        self.rails.sort(key=lambda r: 0 if r[0].endswith("_IN") else 1)
+        fan = find_hwmon("pwmfan")
+        self.fan = fan + "/pwm1" if fan else None
+        tach = find_hwmon("pwm_tach")
+        self.rpm = tach + "/rpm" if tach else None
+        # Some zones (the CV engines on an Orin Nano) refuse reads with
+        # EAGAIN when their sensor is off; they are left out.
+        self.zones = {}
+        for z in glob.glob("/sys/class/thermal/thermal_zone*"):
+            kind = (read(z + "/type") or "").replace("-thermal", "").lower()
+            if kind and read_int(z + "/temp") is not None:
+                self.zones[kind] = z + "/temp"
+        self.cooling = []
+        for c in glob.glob("/sys/class/thermal/cooling_device*"):
+            kind = read(c + "/type") or ""
+            label = None
+            if kind.endswith("-throttle-alert"):
+                part = kind[:-len("-throttle-alert")]
+                label = {"cpu": "Thermal (CPU)", "gpu": "Thermal (GPU)"}.get(part) or \
+                    ("Thermal (SoC)" if part.startswith("soc") else "Thermal (CV)" if part.startswith("cv") else None)
+            elif kind == "hot-surface-alert":
+                label = "Hot surface"
+            elif kind.startswith("devfreq-") and kind.endswith(".gpu"):
+                label = "Thermal (GPU)"
+            elif kind.startswith("cpufreq-"):
+                label = "Thermal (CPU)"
+            if label:
+                self.cooling.append((label, c + "/cur_state"))
+        oc = find_hwmon("soctherm_oc")
+        self.overcurrent = sorted(glob.glob(oc + "/oc*_event_cnt")) if oc else []
+        self.prev = {}
+        self.model = (read("/proc/device-tree/model") or "").replace("\x00", "").strip()
+
+    @staticmethod
+    def power_mode():
+        """The nvpmodel mode, from its status file and config, without
+        running nvpmodel itself."""
+        m = re.search(r"(\d+)", read("/var/lib/nvpmodel/status") or "")
+        if not m:
+            return None
+        for line in (read("/etc/nvpmodel.conf") or "").splitlines():
+            found = re.match(r"\s*<\s*POWER_MODEL\s+ID=(\d+)\s+NAME=(\S+)\s*>", line)
+            if found and int(found.group(1)) == int(m.group(1)):
+                return found.group(2)
+        return None
+
+    def module(self):
+        name = re.sub(r"^NVIDIA\s+|\s*(Engineering Reference\s*)?Developer Kit", "", self.model)
+        return re.sub(r"\s+", " ", name).strip() or "Jetson"
+
+    def info(self):
+        compat = (read(self.device + "/of_node/compatible") or "").replace("\x00", " ")
+        chip = next((v for k, v in self.GPUS.items() if k in compat), None)
+        tpcs = read(self.device + "/tpc_fs_mask")
+        cores = None
+        if chip and tpcs:
+            try:
+                cores = bin(int(tpcs, 0)).count("1") * chip[1]
+            except ValueError:
+                pass
+        m = re.search(r"R(\d+).*REVISION:\s*([\d.]+)", read("/etc/nv_tegra_release") or "")
+        details = [
+            ["Module", self.module()],
+            ["Driver", "nvgpu" + (" · L4T R%s.%s" % (m.group(1), m.group(2)) if m else "")],
+            ["Power mode", self.power_mode()],
+            ["CUDA cores", str(cores) if cores else None],
+            ["GPU clock steps", " · ".join(str(l) for l in self.levels) + " MHz" if self.levels else None],
+            ["Engines", ", ".join(e[3] for e in self.engines) or None],
+            ["GPU memory", "shared with the CPU"],
+        ]
+        return {
+            "vendor": "tegra",
+            "name": chip[0] if chip else "Jetson GPU",
+            "module": self.module(),
+            "max_mhz": self.levels[-1] if self.levels else None,
+            "unified": True,
+            "throttle_kinds": self.THROTTLES,
+            "details": [d for d in details if d[1]],
+        }
+
+    def delta(self, key, value):
+        old = self.prev.get(key)
+        self.prev[key] = value
+        return None if old is None or value is None else value - old
+
+    def sample(self, dt):
+        load = read_int(self.device + "/load")
+        freq = read_int(self.devfreq + "/cur_freq")
+        clocks = [{"name": "GPU", "mhz": freq // 1000000 if freq else None, "levels": self.levels}]
+        engines = []
+        for kind, d, dev, label in self.engines:
+            awake = read(dev + "/power/runtime_status") == "active"
+            # Time powered up since the last sample: the nearest thing to
+            # busy that these engines show without root.
+            active = self.delta(("awake", d), read_int(dev + "/power/runtime_active_time"))
+            share = round(min(100.0, 100.0 * active / (dt * 1000)), 1) if active is not None and dt else None
+            mhz = read_int(d + "/cur_freq")
+            top = read_int(d + "/max_freq")
+            # A powered-off engine still reports a clock; it means nothing.
+            clocks.append({"name": label, "mhz": mhz // 1000000 if mhz and awake else None,
+                           "max": top // 1000000 if top else None, "asleep": not awake})
+            engines.append({"kind": kind, "name": label, "awake": awake, "active": share})
+        rails = []
+        for name, volts, amps in self.rails:
+            v, a = read_int(volts), read_int(amps)
+            rails.append({"name": name, "w": round(v * a / 1e6, 2) if v is not None and a is not None else None})
+        temps = {}
+        for kind, path in self.zones.items():
+            t = read_int(path)
+            if t is not None:
+                temps[kind] = round(t / 1000, 1)
+        soc = [v for k, v in temps.items() if k.startswith("soc")]
+        pwm = read_int(self.fan) if self.fan else None
+        media = [e["active"] for e in engines if e["kind"] in ("nvdec", "nvenc") and e["active"] is not None]
+        mode = self.power_mode()
+        cap = re.match(r"^(\d+)W$", mode or "")
+        block = {
+            "busy": round(load / 10, 1) if load is not None else None,
+            "mhz": clocks[0]["mhz"],
+            "temp_c": temps.get("gpu"),
+            "temp_cpu_c": temps.get("cpu"),
+            "temp_soc_c": max(soc) if soc else None,
+            "temp_tj_c": temps.get("tj"),
+            "power_w": rails[0]["w"] if rails else None,
+            "gfx_w": next((r["w"] for r in rails if "GPU" in r["name"]), None),
+            "cap_w": int(cap.group(1)) if cap else None,
+            "power_mode": mode,
+            "rails": rails,
+            "fan": round(100 * pwm / 255) if pwm is not None else None,
+            "fan_rpm": read_int(self.rpm) if self.rpm else None,
+            "media": max(media) if media else None,
+            "engines": engines,
+            "clock_table": clocks,
+            "railgated": read(self.device + "/is_railgated") == "yes",
+        }
+        block["socket_w"] = block["power_w"]
+        active = set()
+        for label, path in self.cooling:
+            if (read_int(path) or 0) > 0:
+                active.add(label)
+        for path in self.overcurrent:
+            d = self.delta(("oc", path), read_int(path))
+            if d and d > 0:
+                active.add("Overcurrent")
+        return block, [k for k in self.THROTTLES if k in active]
+
+
+def load_tegra():
+    try:
+        return Tegra()
+    except OSError:
+        return None
+
+
 def load_nvidia():
     try:
         nv = Nvidia()
@@ -317,8 +520,25 @@ def find_gpu():
     return None
 
 
+# Arm cores by (implementer, part) from /proc/cpuinfo, whose "model name"
+# on Arm is only "ARMv8 Processor".
+ARM_CORES = {(0x41, 0xd42): "Cortex-A78AE", (0x41, 0xd41): "Cortex-A78", (0x41, 0xd0c): "Neoverse N1",
+             (0x41, 0xd08): "Cortex-A72", (0x41, 0xd07): "Cortex-A57", (0x41, 0xd05): "Cortex-A55",
+             (0x41, 0xd0b): "Cortex-A76", (0x41, 0xd4f): "Neoverse V2", (0x4e, 0x004): "Carmel"}
+
+
 def cpu_model():
-    for line in (read("/proc/cpuinfo") or "").splitlines():
+    text = read("/proc/cpuinfo") or ""
+    for line in text.splitlines():
+        if line.startswith("model name") and "ARMv" not in line:
+            return line.split(":", 1)[1].strip()
+    implementer = re.search(r"^CPU implementer\s*:\s*(\S+)", text, re.M)
+    part = re.search(r"^CPU part\s*:\s*(\S+)", text, re.M)
+    if implementer and part:
+        name = ARM_CORES.get((int(implementer.group(1), 0), int(part.group(1), 0)))
+        if name:
+            return "Arm " + name if implementer.group(1) != "0x4e" else "NVIDIA " + name
+    for line in text.splitlines():
         if line.startswith("model name"):
             return line.split(":", 1)[1].strip()
     return None
@@ -347,18 +567,23 @@ def max_sclk(gpu):
 def physical_cores(groups):
     """One entry per physical core with its SMT threads and CCD. The SMU's
     per-core arrays in gpu_metrics are indexed by this core id."""
+    # Threads are grouped by their sibling list, since core_id repeats across
+    # clusters on Arm (an Orin Nano's six cores read 0 1 0 1 2 3).
     cores = {}
     for cpu in glob.glob("/sys/devices/system/cpu/cpu[0-9]*"):
         n = int(cpu.rsplit("cpu", 1)[1])
         core = read_int(cpu + "/topology/core_id")
         if core is None:
             continue
-        cores.setdefault(core, []).append(n)
+        siblings = read(cpu + "/topology/thread_siblings_list") or str(n)
+        cores.setdefault(siblings, [core, []])[1].append(n)
+    ids = [core for core, _ in cores.values()]
+    unique = len(set(ids)) == len(ids)
     out = []
-    for core in sorted(cores):
-        threads = sorted(cores[core])
-        ccd = next((i for i, g in enumerate(groups) if threads[0] in g), 0)
-        out.append({"id": core, "threads": threads, "ccd": ccd})
+    for i, (core, threads) in enumerate(sorted(cores.values(), key=lambda c: min(c[1]))):
+        threads = sorted(threads)
+        ccd = next((g for g, members in enumerate(groups) if threads[0] in members), 0)
+        out.append({"id": core if unique else i, "threads": threads, "ccd": ccd})
     return out
 
 
@@ -393,11 +618,19 @@ class Agent:
             mons = glob.glob(self.gpu + "/hwmon/hwmon*")
             self.gpu_hwmon = mons[0] if mons else None
         self.cpu_hwmon = find_hwmon("k10temp") or find_hwmon("coretemp")
+        self.cpu_zone = None
+        if not self.cpu_hwmon:
+            for z in glob.glob("/sys/class/thermal/thermal_zone*"):
+                if read(z + "/type") in ("cpu-thermal", "x86_pkg_temp", "CPU-therm"):
+                    self.cpu_zone = z + "/temp"
+                    break
         self.npu = next(iter(glob.glob("/sys/class/accel/accel*/device")), None)
-        # A discrete NVIDIA card is the GPU worth watching when there is one;
-        # otherwise an AMD GPU. Intel and Jetson backends come later.
-        self.nvidia = load_nvidia()
-        self.primary = "nvidia" if self.nvidia else ("amd" if self.gpu else None)
+        # A Jetson's GPU is the SoC's own, and NVML on a Jetson says little,
+        # so it is checked first. Then a discrete NVIDIA card, when there is
+        # one, otherwise an AMD GPU. Intel comes later.
+        self.tegra = load_tegra()
+        self.nvidia = None if self.tegra else load_nvidia()
+        self.primary = "tegra" if self.tegra else "nvidia" if self.nvidia else ("amd" if self.gpu else None)
         self.groups = cpu_groups()
         self.disk = root_disk()
         self.cores = physical_cores(self.groups)
@@ -413,7 +646,9 @@ class Agent:
         if self.gpu and not gpu_name:
             gpu_name = read(self.gpu + "/product_name") or "AMD GPU"
         gpu_info = None
-        if self.primary == "nvidia":
+        if self.primary == "tegra":
+            gpu_info = self.tegra.info()
+        elif self.primary == "nvidia":
             gpu_info = self.nvidia.info(self.nvidia.handles[0])
         elif self.primary == "amd":
             metrics = read_gpu_metrics(self.gpu + "/gpu_metrics")
@@ -444,6 +679,9 @@ class Agent:
             "cpu_model": model,
             "threads": os.cpu_count(),
             "ccds": self.groups,
+            # What a group of CPUs sharing an L3 is called: a CCD on Zen, a
+            # cluster on Arm; Intel's single L3 needs no name.
+            "cpu_group": "CCD" if model and "AMD" in model else "Cluster" if model and model.startswith(("Arm", "NVIDIA")) else None,
             "cpu_max_mhz": (read_int("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq") or 0) // 1000 or None,
             "gpu_name": gpu_name,
             "gpu_max_mhz": gpu_info["max_mhz"] if gpu_info else None,
@@ -454,7 +692,8 @@ class Agent:
             "cpu_governor": read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
             "cpu_epp": read("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
             "l3": read("/sys/devices/system/cpu/cpu0/cache/index3/size"),
-            "virtualization": "svm" in (read("/proc/cpuinfo") or "") or "vmx" in (read("/proc/cpuinfo") or ""),
+            # Arm has no cpuinfo flag for it; the KVM device says it works.
+            "virtualization": os.path.exists("/dev/kvm") or "svm" in (read("/proc/cpuinfo") or "") or "vmx" in (read("/proc/cpuinfo") or ""),
             "dpm": {name: dpm_levels(self.gpu, name) for name in ("sclk", "mclk", "fclk", "socclk")} if self.primary == "amd" else {},
             "npu": bool(self.npu),
             "interval": INTERVAL,
@@ -504,7 +743,7 @@ class Agent:
             ccd_mhz.append(round(sum(values) / len(values) / 1000) if values else None)
         loadavg = (read("/proc/loadavg") or "0 0 0 0/0").split()
         running, tasks = (loadavg[3].split("/") + ["0"])[:2]
-        temp = read_int(self.cpu_hwmon + "/temp1_input") if self.cpu_hwmon else None
+        temp = read_int(self.cpu_hwmon + "/temp1_input") if self.cpu_hwmon else read_int(self.cpu_zone) if self.cpu_zone else None
         rates = {}
         for line in (read("/proc/stat") or "").splitlines():
             key, _, rest = line.partition(" ")
@@ -759,7 +998,7 @@ class Agent:
                     p["gpu"] = entry["util"]
         # DRM fdinfo carries GPU memory for AMD (and Intel); NVIDIA's driver
         # reports through NVML above instead.
-        own = [p for p in procs if self._owned(p["pid"])] if self.primary != "nvidia" else []
+        own = [p for p in procs if self._owned(p["pid"])] if self.primary == "amd" else []
         for p in own:
             info = self.gpu_clients(p["pid"])
             if not info:
@@ -784,7 +1023,9 @@ class Agent:
         top = sorted(procs, key=lambda p: -p["cpu"])[:15]
         gpu_busy = [p for p in procs if p["gpu"]]
         gpu_users = [p for p in procs if p["gpu_mem"]]
-        chosen = {p["pid"]: p for p in top + gpu_users + gpu_busy}
+        # The biggest by memory too, so the viewer can name the largest one.
+        heavy = sorted(procs, key=lambda p: -p["rss"])[:3]
+        chosen = {p["pid"]: p for p in top + gpu_users + gpu_busy + heavy}
         result = sorted(chosen.values(), key=lambda p: (-(p["gpu"] or 0), -p["cpu"]))[:25]
         for p in result:
             p.pop("_start", None)
@@ -804,7 +1045,9 @@ class Agent:
         uptime = float((read("/proc/uptime") or "0").split()[0])
         metrics = read_gpu_metrics(self.gpu + "/gpu_metrics") if self.gpu else None
         disks, usage = self.disks(dt)
-        if self.primary == "nvidia":
+        if self.primary == "tegra":
+            gpu, throttling = self.tegra.sample(dt)
+        elif self.primary == "nvidia":
             gpu, throttling = self.nvidia.sample(self.nvidia.handles[0], dt)
         else:
             gpu, throttling = self.gpu_block(metrics), self.throttling(metrics)

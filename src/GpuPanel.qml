@@ -14,6 +14,7 @@ Panel {
     readonly property var hello: host ? host.hello : ({})
     readonly property var info: hello.gpu || ({})
     readonly property bool nvidia: info.vendor === "nvidia"
+    readonly property bool tegra: info.vendor === "tegra"
     readonly property var hist: host ? host.histories : ({})
 
     title: hello.gpu_name ? qsTr("GPU · %1").arg(hello.gpu_name) : qsTr("GPU")
@@ -49,16 +50,17 @@ Panel {
         }
         Meter {
             label: qsTr("Temperature")
-            value: root.nvidia && root.gpu.fan !== null && root.gpu.fan !== undefined
+            value: root.gpu.fan !== null && root.gpu.fan !== undefined
                    ? qsTr("%1 · fan %2").arg(F.temp(root.gpu.temp_c)).arg(F.pct(root.gpu.fan)) : F.temp(root.gpu.temp_c)
             fraction: (root.gpu.temp_c || 0) / 100
             color: root.gpu.temp_c > 90 ? S.bad : S.gpu
         }
-        // AMD APUs split out the graphics share of the chip's power; NVIDIA
-        // reports the board against its limit, when the card has a sensor.
+        // AMD APUs split out the graphics share of the chip's power; a
+        // Jetson has one rail for its CPU, GPU and vision engines together.
+        // NVIDIA reports the board against its limit, when it has a sensor.
         Meter {
             visible: !root.nvidia
-            label: qsTr("Graphics power")
+            label: root.tegra ? qsTr("CPU+GPU rail") : qsTr("Graphics power")
             value: F.watts(root.gpu.gfx_w)
             fraction: root.gpu.socket_w ? (root.gpu.gfx_w || 0) / root.gpu.socket_w : -1
             color: S.gpu
@@ -73,13 +75,20 @@ Panel {
             color: S.gpu
         }
         Meter {
-            label: root.nvidia ? qsTr("Encode · decode") : qsTr("Media engine")
+            label: root.nvidia ? qsTr("Encode · decode") : root.tegra ? qsTr("Video engines") : qsTr("Media engine")
             value: root.nvidia ? qsTr("%1 · %2").arg(F.pct(root.gpu.enc)).arg(F.pct(root.gpu.dec)) : F.pct(root.gpu.media)
             fraction: (root.gpu.media || 0) / 100
             color: S.vram
         }
         Meter {
-            visible: !root.nvidia
+            visible: root.tegra
+            label: qsTr("Module power")
+            value: root.gpu.power_mode ? qsTr("%1 · %2").arg(F.watts(root.gpu.power_w)).arg(root.gpu.power_mode) : F.watts(root.gpu.power_w)
+            fraction: root.gpu.cap_w ? (root.gpu.power_w || 0) / root.gpu.cap_w : -1
+            color: S.gpu
+        }
+        Meter {
+            visible: !root.nvidia && !root.tegra
             label: qsTr("Memory traffic")
             value: root.gpu.dram_read_mbs === null || root.gpu.dram_read_mbs === undefined ? "—"
                  : qsTr("R %1  W %2 GB/s").arg(F.num(root.gpu.dram_read_mbs / 1000, 1)).arg(F.num(root.gpu.dram_write_mbs / 1000, 1))

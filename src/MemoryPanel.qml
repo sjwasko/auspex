@@ -7,13 +7,16 @@ import "Format.js" as F
 // On an APU the CPU and GPU share one pool. The GPU has a small reserved
 // carve-out (VRAM) and borrows the rest from system RAM through GTT, so a
 // VRAM-only view badly understates what an AI model or render is using.
-// A discrete card's VRAM is its own memory, so it gets its own bar.
+// A discrete card's VRAM is its own memory, so it gets its own bar. A Jetson
+// shares one pool too, but its GPU driver shows the GPU's share only to
+// root, so its bar is split the way a desktop's RAM is.
 Panel {
     id: root
     property var host
     readonly property var mem: host && host.sample.memory ? host.sample.memory : ({})
     readonly property var procs: host && host.sample.processes ? host.sample.processes : []
     readonly property bool unified: !(host && host.hello.gpu) || host.hello.gpu.unified
+    readonly property bool split: unified && ((mem.gtt_total || 0) + (mem.vram_total || 0)) > 0
 
     readonly property real vramTotal: mem.vram_total || 0
     readonly property real vramUsed: mem.vram_used || 0
@@ -23,8 +26,8 @@ Panel {
     readonly property real system: Math.max(0, usedRam - gtt)
     readonly property real cache: Math.min(mem.cached || 0, mem.available || 0)
     readonly property real free: Math.max(0, (mem.available || 0) - cache)
-    readonly property real gpuHeadroom: unified
-        ? Math.max(0, Math.min((mem.gtt_total || 0) - gtt, mem.available || 0)) + Math.max(0, vramTotal - vramUsed)
+    readonly property real gpuHeadroom: unified && !split ? (mem.available || 0)
+        : unified ? Math.max(0, Math.min((mem.gtt_total || 0) - gtt, mem.available || 0)) + Math.max(0, vramTotal - vramUsed)
         : Math.max(0, vramTotal - vramUsed)
     readonly property var biggest: {
         var best = null
@@ -32,7 +35,13 @@ Panel {
             if (procs[i].gpu_mem && (!best || procs[i].gpu_mem > best.gpu_mem)) best = procs[i]
         return best
     }
-    readonly property var segments: !unified ? [
+    readonly property var biggestRss: {
+        var best = null
+        for (var i = 0; i < procs.length; i++)
+            if (procs[i].rss && (!best || procs[i].rss > best.rss)) best = procs[i]
+        return best
+    }
+    readonly property var segments: !split ? [
         { label: qsTr("Used"), bytes: usedRam, color: S.cpu, detail: F.bytes(usedRam) },
         { label: qsTr("Cache"), bytes: cache, color: S.cache, detail: F.bytes(cache) },
         { label: qsTr("Free"), bytes: free, color: S.track, detail: F.bytes(free) }
@@ -46,7 +55,8 @@ Panel {
     ]
 
     title: unified ? qsTr("Unified memory") : qsTr("Memory")
-    note: total ? (unified ? qsTr("%1 total").arg(F.bytes(total))
+    note: total ? (unified && !split ? qsTr("%1 shared by CPU and GPU").arg(F.bytes(total))
+                 : unified ? qsTr("%1 total").arg(F.bytes(total))
                            : qsTr("%1 RAM · %2 VRAM on the GPU").arg(F.bytes(total)).arg(F.bytes(vramTotal, 0))) : ""
     value: total ? qsTr("%1 / %2 GiB").arg(F.gib(usedRam + (unified ? vramUsed : 0))).arg(F.gib(total)) : "—"
     valueColor: S.text
@@ -124,14 +134,21 @@ Panel {
         RowLayout {
             Layout.fillWidth: true
             spacing: 28
-            Stat { label: root.unified ? qsTr("Room left for GPU") : qsTr("Free VRAM"); value: F.bytes(root.gpuHeadroom); color: S.good }
+            Stat { label: root.unified && !root.split ? qsTr("Available") : root.unified ? qsTr("Room left for GPU") : qsTr("Free VRAM"); value: F.bytes(root.gpuHeadroom); color: S.good }
             Stat {
+                visible: !root.unified || root.split
                 label: qsTr("Largest GPU user")
                 value: root.biggest ? qsTr("%1 · %2").arg(root.biggest.name).arg(F.bytes(root.biggest.gpu_mem)) : "—"
+            }
+            Stat {
+                visible: root.unified && !root.split
+                label: qsTr("Largest process")
+                value: root.biggestRss ? qsTr("%1 · %2").arg(root.biggestRss.name).arg(F.bytes(root.biggestRss.rss)) : "—"
             }
             Stat { label: qsTr("Swap"); value: root.mem.swap_total ? qsTr("%1 of %2").arg(F.bytes(root.mem.swap_used)).arg(F.bytes(root.mem.swap_total)) : qsTr("None") }
             Item { Layout.fillWidth: true }
             ColumnLayout {
+                visible: !root.unified || root.split
                 spacing: 2
                 Text { text: root.unified ? qsTr("GPU memory, last 2 min") : qsTr("VRAM, last 2 min"); color: S.dim; font.pixelSize: 11 }
                 Graph {

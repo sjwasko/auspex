@@ -87,12 +87,15 @@ renders the whole window, dialogs included, after a few samples and quits; add
 |-----|-------------------|-------|
 | AMD (APUs like Strix Halo, and Radeon cards) | sysfs, plus the SMU's `gpu_metrics` table on APUs | Unified-memory view, per-core power, NPU, throttle reasons |
 | NVIDIA (proprietary driver) | NVML (`libnvidia-ml.so.1`) through ctypes | Busy, clocks with maxima, VRAM, encode/decode, fan, P-state, PCIe, throttle reasons, and GPU memory and SM use for every process |
+| NVIDIA Jetson (JetPack, nvgpu) | sysfs: GPU load, devfreq clocks, INA3221 power rails, thermal zones, fan, cooling devices | Unified memory, power mode, rail power, video/JPEG/VIC engine wake time, thermal and overcurrent throttling |
 
 On a machine with an NVIDIA card, halo watches that card. NVML is slow on
 some calls (throttle reasons take 16–33 ms), so the agent reads them every
 other second and PCIe throughput every fifth; it costs about 4% of one core.
 Cards without a power sensor (the T400, for one) show their limit instead.
-Intel and Jetson come next.
+A Jetson's GPU is read before NVML is tried, since NVML on a Jetson reports
+little. Its driver shows per-process GPU use and memory traffic only to root,
+so halo leaves those out and says so. Intel comes next.
 
 ## Limits
 

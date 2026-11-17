@@ -17,6 +17,10 @@ RowLayout {
     readonly property var throttling: sample.throttling || []
     readonly property var info: host && host.hello.gpu ? host.hello.gpu : ({})
     readonly property bool unified: info.unified !== false
+    readonly property bool tegra: info.vendor === "tegra"
+    // A Jetson draws tens of watts, not the 120 W of a Strix Halo.
+    readonly property real powerScale: tegra ? Math.max(10, (gpu.cap_w || 25) * 1.2)
+                                     : unified ? Math.max(140, gpu.cap_w || 0) : Math.max(10, (gpu.cap_w || 100) * 1.1)
     spacing: 12
 
     Panel {
@@ -48,7 +52,7 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         title: qsTr("Power")
-        note: root.unified ? qsTr("whole chip") : qsTr("GPU board")
+        note: root.tegra ? qsTr("whole module") : root.unified ? qsTr("whole chip") : qsTr("GPU board")
         value: root.gpu.power_w === null && !root.unified ? qsTr("No sensor") : F.watts(root.gpu.power_w !== undefined ? root.gpu.power_w : root.gpu.socket_w)
         valueColor: root.throttling.length ? S.warn : S.text
         ColumnLayout {
@@ -58,12 +62,13 @@ RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 values: root.host ? root.host.powerHistory : []
-                maximum: root.unified ? Math.max(140, root.gpu.cap_w || 0) : Math.max(10, (root.gpu.cap_w || 100) * 1.1)
+                maximum: root.powerScale
                 color: root.throttling.length ? S.warn : S.text
             }
             Text {
                 Layout.fillWidth: true
                 text: root.throttling.length ? qsTr("Throttling: %1").arg(root.throttling.join(", "))
+                     : root.tegra && root.gpu.power_mode ? qsTr("No throttling · mode %1").arg(root.gpu.power_mode)
                      : !root.unified && root.gpu.cap_w ? qsTr("No throttling · limit %1").arg(F.watts(root.gpu.cap_w)) : qsTr("No throttling")
                 color: root.throttling.length ? S.warn : S.dim
                 font.pixelSize: 12
