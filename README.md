@@ -81,10 +81,26 @@ bin/install    # makepkg -fsi: installs halo and its launcher entry
 renders the whole window, dialogs included, after a few samples and quits; add
 `HALO_PAGE=cpu` or `gpu` to render a detail page.
 
+## GPUs
+
+| GPU | How halo reads it | Notes |
+|-----|-------------------|-------|
+| AMD (APUs like Strix Halo, and Radeon cards) | sysfs, plus the SMU's `gpu_metrics` table on APUs | Unified-memory view, per-core power, NPU, throttle reasons |
+| NVIDIA (proprietary driver) | NVML (`libnvidia-ml.so.1`) through ctypes | Busy, clocks with maxima, VRAM, encode/decode, fan, P-state, PCIe, throttle reasons, and GPU memory and SM use for every process |
+
+On a machine with an NVIDIA card, halo watches that card. NVML is slow on
+some calls (throttle reasons take 16–33 ms), so the agent reads them every
+other second and PCIe throughput every fifth; it costs about 4% of one core.
+Cards without a power sensor (the T400, for one) show their limit instead.
+Intel and Jetson come next.
+
 ## Limits
 
-- Per-process GPU *activity* needs `drm-engine-*` lines in fdinfo, which
-  amdgpu does not report on every kernel; the column shows "—" without them.
+- Per-process GPU *activity* on AMD needs `drm-engine-*` lines in fdinfo,
+  which amdgpu does not report on every kernel; the column shows "—" without
+  them. NVIDIA reports it through NVML.
+- One GPU per host: on a machine with an NVIDIA card and Intel graphics,
+  only the NVIDIA card is shown.
 - The NPU reports activity only through `gpu_metrics`; with no table it shows
   just whether the NPU is awake.
 - The `gpu_metrics` decoding covers format 3 (Strix Point and Strix Halo).

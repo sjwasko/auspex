@@ -15,9 +15,12 @@ RowLayout {
     readonly property var fs: sample.root_fs || null
     readonly property var nets: sample.net || []
     readonly property var throttling: sample.throttling || []
+    readonly property var info: host && host.hello.gpu ? host.hello.gpu : ({})
+    readonly property bool unified: info.unified !== false
     spacing: 12
 
     Panel {
+        visible: root.host && root.host.hello.npu === true
         Layout.fillWidth: true
         Layout.fillHeight: true
         title: qsTr("NPU")
@@ -45,8 +48,8 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         title: qsTr("Power")
-        note: qsTr("whole chip")
-        value: F.watts(root.gpu.socket_w)
+        note: root.unified ? qsTr("whole chip") : qsTr("GPU board")
+        value: root.gpu.power_w === null && !root.unified ? qsTr("No sensor") : F.watts(root.gpu.power_w !== undefined ? root.gpu.power_w : root.gpu.socket_w)
         valueColor: root.throttling.length ? S.warn : S.text
         ColumnLayout {
             anchors.fill: parent
@@ -55,12 +58,13 @@ RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 values: root.host ? root.host.powerHistory : []
-                maximum: Math.max(140, root.gpu.cap_w || 0)
+                maximum: root.unified ? Math.max(140, root.gpu.cap_w || 0) : Math.max(10, (root.gpu.cap_w || 100) * 1.1)
                 color: root.throttling.length ? S.warn : S.text
             }
             Text {
                 Layout.fillWidth: true
-                text: root.throttling.length ? qsTr("Throttling: %1").arg(root.throttling.join(", ")) : qsTr("No throttling")
+                text: root.throttling.length ? qsTr("Throttling: %1").arg(root.throttling.join(", "))
+                     : !root.unified && root.gpu.cap_w ? qsTr("No throttling · limit %1").arg(F.watts(root.gpu.cap_w)) : qsTr("No throttling")
                 color: root.throttling.length ? S.warn : S.dim
                 font.pixelSize: 12
                 elide: Text.ElideRight

@@ -7,28 +7,36 @@ import "Format.js" as F
 // On an APU the CPU and GPU share one pool. The GPU has a small reserved
 // carve-out (VRAM) and borrows the rest from system RAM through GTT, so a
 // VRAM-only view badly understates what an AI model or render is using.
+// A discrete card's VRAM is its own memory, so it gets its own bar.
 Panel {
     id: root
     property var host
     readonly property var mem: host && host.sample.memory ? host.sample.memory : ({})
     readonly property var procs: host && host.sample.processes ? host.sample.processes : []
+    readonly property bool unified: !(host && host.hello.gpu) || host.hello.gpu.unified
 
     readonly property real vramTotal: mem.vram_total || 0
     readonly property real vramUsed: mem.vram_used || 0
     readonly property real gtt: mem.gtt_used || 0
-    readonly property real total: (mem.total || 0) + vramTotal
+    readonly property real total: (mem.total || 0) + (unified ? vramTotal : 0)
     readonly property real usedRam: Math.max(0, (mem.total || 0) - (mem.available || 0))
     readonly property real system: Math.max(0, usedRam - gtt)
     readonly property real cache: Math.min(mem.cached || 0, mem.available || 0)
     readonly property real free: Math.max(0, (mem.available || 0) - cache)
-    readonly property real gpuHeadroom: Math.max(0, Math.min((mem.gtt_total || 0) - gtt, mem.available || 0)) + Math.max(0, vramTotal - vramUsed)
+    readonly property real gpuHeadroom: unified
+        ? Math.max(0, Math.min((mem.gtt_total || 0) - gtt, mem.available || 0)) + Math.max(0, vramTotal - vramUsed)
+        : Math.max(0, vramTotal - vramUsed)
     readonly property var biggest: {
         var best = null
         for (var i = 0; i < procs.length; i++)
             if (procs[i].gpu_mem && (!best || procs[i].gpu_mem > best.gpu_mem)) best = procs[i]
         return best
     }
-    readonly property var segments: [
+    readonly property var segments: !unified ? [
+        { label: qsTr("Used"), bytes: usedRam, color: S.cpu, detail: F.bytes(usedRam) },
+        { label: qsTr("Cache"), bytes: cache, color: S.cache, detail: F.bytes(cache) },
+        { label: qsTr("Free"), bytes: free, color: S.track, detail: F.bytes(free) }
+    ] : [
         { label: qsTr("System"), bytes: system, color: S.cpu, detail: F.bytes(system) },
         { label: qsTr("GPU (GTT)"), bytes: gtt, color: S.gpu, detail: qsTr("%1 of %2").arg(F.bytes(gtt)).arg(F.bytes(mem.gtt_total)) },
         { label: qsTr("VRAM carve-out"), bytes: vramUsed, color: S.vram, detail: qsTr("%1 of %2").arg(F.bytes(vramUsed)).arg(F.bytes(vramTotal)) },
@@ -37,18 +45,23 @@ Panel {
         { label: qsTr("Free"), bytes: free, color: S.track, detail: F.bytes(free) }
     ]
 
-    title: qsTr("Unified memory")
-    note: total ? qsTr("%1 total").arg(F.bytes(total)) : ""
-    value: total ? qsTr("%1 / %2 GiB").arg(F.gib(usedRam + vramUsed)).arg(F.gib(total)) : "—"
+    title: unified ? qsTr("Unified memory") : qsTr("Memory")
+    note: total ? (unified ? qsTr("%1 total").arg(F.bytes(total))
+                           : qsTr("%1 RAM · %2 VRAM on the GPU").arg(F.bytes(total)).arg(F.bytes(vramTotal, 0))) : ""
+    value: total ? qsTr("%1 / %2 GiB").arg(F.gib(usedRam + (unified ? vramUsed : 0))).arg(F.gib(total)) : "—"
     valueColor: S.text
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 10
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Text { visible: !root.unified; text: qsTr("RAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 22
+            Layout.preferredHeight: root.unified ? 22 : 14
             color: S.track
             radius: Math.min(4, theme.radius)
             clip: true
@@ -64,6 +77,31 @@ Panel {
                         Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                     }
                 }
+            }
+        }
+        }
+
+        RowLayout {
+            visible: !root.unified && root.vramTotal > 0
+            Layout.fillWidth: true
+            spacing: 10
+            Text { text: qsTr("VRAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 14
+                color: S.track
+                radius: Math.min(4, theme.radius)
+                clip: true
+                Rectangle {
+                    width: root.vramTotal > 0 ? parent.width * root.vramUsed / root.vramTotal : 0
+                    height: parent.height
+                    color: S.vram
+                    Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+                }
+            }
+            Text {
+                text: qsTr("%1 of %2").arg(F.bytes(root.vramUsed)).arg(F.bytes(root.vramTotal, 0))
+                color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold
             }
         }
 
@@ -86,7 +124,7 @@ Panel {
         RowLayout {
             Layout.fillWidth: true
             spacing: 28
-            Stat { label: qsTr("Room left for GPU"); value: F.bytes(root.gpuHeadroom); color: S.good }
+            Stat { label: root.unified ? qsTr("Room left for GPU") : qsTr("Free VRAM"); value: F.bytes(root.gpuHeadroom); color: S.good }
             Stat {
                 label: qsTr("Largest GPU user")
                 value: root.biggest ? qsTr("%1 · %2").arg(root.biggest.name).arg(F.bytes(root.biggest.gpu_mem)) : "—"
@@ -95,7 +133,7 @@ Panel {
             Item { Layout.fillWidth: true }
             ColumnLayout {
                 spacing: 2
-                Text { text: qsTr("GPU memory, last 2 min"); color: S.dim; font.pixelSize: 11 }
+                Text { text: root.unified ? qsTr("GPU memory, last 2 min") : qsTr("VRAM, last 2 min"); color: S.dim; font.pixelSize: 11 }
                 Graph {
                     Layout.preferredWidth: 220
                     Layout.preferredHeight: 30

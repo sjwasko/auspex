@@ -351,11 +351,13 @@ ApplicationWindow {
                         Layout.maximumHeight: 310
                     }
                     MemoryPanel {
+                        id: memoryPanel
                         host: win.host
                         Layout.columnSpan: 2
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 150
-                        Layout.maximumHeight: 150
+                        // A discrete card adds a VRAM bar under the RAM bar.
+                        Layout.preferredHeight: memoryPanel.unified ? 150 : 184
+                        Layout.maximumHeight: memoryPanel.unified ? 150 : 184
                     }
                     SmallPanels {
                         host: win.host

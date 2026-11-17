@@ -166,6 +166,10 @@ void HostConnection::handleLine(const QByteArray &line) {
     series("media", gpu.value("media"));
     series("dramRead", gpu.value("dram_read_mbs"));
     series("dramWrite", gpu.value("dram_write_mbs"));
+    series("memBusy", gpu.value("mem_busy"));
+    series("enc", gpu.value("enc"));
+    series("dec", gpu.value("dec"));
+    series("vramUsed", memory.value("vram_used").isNull() ? QVariant() : QVariant(memory.value("vram_used").toDouble() / (1024.0 * 1024 * 1024)));
 
     const QVariantList threads = cpu.value("threads").toList();
     const QVariantList kernel = cpu.value("threads_kernel").toList();

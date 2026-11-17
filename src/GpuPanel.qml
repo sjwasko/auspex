@@ -4,11 +4,17 @@ import Halo
 import "Style.js" as S
 import "Format.js" as F
 
+// The overview's GPU card. The graph and first two meters are the same for
+// every GPU; the rest follow what the vendor reports.
 Panel {
     id: root
     property var host
     readonly property var gpu: host && host.sample.gpu ? host.sample.gpu : ({})
+    readonly property var mem: host && host.sample.memory ? host.sample.memory : ({})
     readonly property var hello: host ? host.hello : ({})
+    readonly property var info: hello.gpu || ({})
+    readonly property bool nvidia: info.vendor === "nvidia"
+    readonly property var hist: host ? host.histories : ({})
 
     title: hello.gpu_name ? qsTr("GPU · %1").arg(hello.gpu_name) : qsTr("GPU")
     value: F.pct(gpu.busy)
@@ -18,12 +24,21 @@ Panel {
         anchors.fill: parent
         spacing: 9
 
-        Graph {
+        Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 80
-            values: root.host ? root.host.gpuHistory : []
-            color: S.gpu
+            color: S.graphBack
+            border.color: S.frame
+            radius: Math.min(3, theme.radius)
+            Graph {
+                anchors { fill: parent; margins: 1 }
+                values: root.host ? root.host.gpuHistory : []
+                values2: root.nvidia ? (root.hist.memBusy || []) : (root.hist.media || [])
+                color: S.gpu
+                color2: S.vram
+                offset: root.host ? root.host.sampleCount : 0
+            }
         }
 
         Meter {
@@ -34,29 +49,50 @@ Panel {
         }
         Meter {
             label: qsTr("Temperature")
-            value: F.temp(root.gpu.temp_c)
+            value: root.nvidia && root.gpu.fan !== null && root.gpu.fan !== undefined
+                   ? qsTr("%1 · fan %2").arg(F.temp(root.gpu.temp_c)).arg(F.pct(root.gpu.fan)) : F.temp(root.gpu.temp_c)
             fraction: (root.gpu.temp_c || 0) / 100
             color: root.gpu.temp_c > 90 ? S.bad : S.gpu
         }
+        // AMD APUs split out the graphics share of the chip's power; NVIDIA
+        // reports the board against its limit, when the card has a sensor.
         Meter {
+            visible: !root.nvidia
             label: qsTr("Graphics power")
             value: F.watts(root.gpu.gfx_w)
             fraction: root.gpu.socket_w ? (root.gpu.gfx_w || 0) / root.gpu.socket_w : -1
             color: S.gpu
         }
         Meter {
-            label: qsTr("Media engine")
-            value: F.pct(root.gpu.media)
+            visible: root.nvidia
+            label: qsTr("Board power")
+            value: root.gpu.power_w !== null && root.gpu.power_w !== undefined
+                   ? qsTr("%1 / %2").arg(F.watts(root.gpu.power_w)).arg(F.watts(root.gpu.cap_w))
+                   : qsTr("no sensor · limit %1").arg(F.watts(root.gpu.cap_w))
+            fraction: root.gpu.power_w && root.gpu.cap_w ? root.gpu.power_w / root.gpu.cap_w : (root.gpu.power_w === null ? -1 : 0)
+            color: S.gpu
+        }
+        Meter {
+            label: root.nvidia ? qsTr("Encode · decode") : qsTr("Media engine")
+            value: root.nvidia ? qsTr("%1 · %2").arg(F.pct(root.gpu.enc)).arg(F.pct(root.gpu.dec)) : F.pct(root.gpu.media)
             fraction: (root.gpu.media || 0) / 100
             color: S.vram
         }
         Meter {
+            visible: !root.nvidia
             label: qsTr("Memory traffic")
             value: root.gpu.dram_read_mbs === null || root.gpu.dram_read_mbs === undefined ? "—"
                  : qsTr("R %1  W %2 GB/s").arg(F.num(root.gpu.dram_read_mbs / 1000, 1)).arg(F.num(root.gpu.dram_write_mbs / 1000, 1))
             // LPDDR5X-8000 on a 256-bit bus peaks near 256 GB/s.
             fraction: ((root.gpu.dram_read_mbs || 0) + (root.gpu.dram_write_mbs || 0)) / 256000
             color: S.cpu
+        }
+        Meter {
+            visible: root.nvidia
+            label: qsTr("VRAM")
+            value: root.mem.vram_total ? qsTr("%1 / %2").arg(F.bytes(root.mem.vram_used)).arg(F.bytes(root.mem.vram_total, 0)) : "—"
+            fraction: root.mem.vram_total ? root.mem.vram_used / root.mem.vram_total : 0
+            color: S.vram
         }
     }
 }

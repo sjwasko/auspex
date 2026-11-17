@@ -113,6 +113,194 @@ def valid(value, limit=0xFFFF):
     return None if value in (limit, 0xFFFFFFFF) else value
 
 
+# ---------------------------------------------------------------- NVIDIA
+
+class NvUtil(C.Structure):
+    _fields_ = [("gpu", C.c_uint), ("memory", C.c_uint)]
+
+
+class NvMemory(C.Structure):
+    _fields_ = [("total", C.c_ulonglong), ("free", C.c_ulonglong), ("used", C.c_ulonglong)]
+
+
+class NvProcess(C.Structure):
+    _fields_ = [("pid", C.c_uint), ("usedGpuMemory", C.c_ulonglong),
+                ("gpuInstanceId", C.c_uint), ("computeInstanceId", C.c_uint)]
+
+
+class NvProcessUtil(C.Structure):
+    _fields_ = [("pid", C.c_uint), ("timeStamp", C.c_ulonglong), ("smUtil", C.c_uint),
+                ("memUtil", C.c_uint), ("encUtil", C.c_uint), ("decUtil", C.c_uint)]
+
+
+class Nvidia:
+    """NVIDIA GPUs through NVML (libnvidia-ml.so.1), which ships with the
+    proprietary driver. Loaded with ctypes, so nothing else is needed. A call
+    a card does not support (the T400 has no power sensor) reads as None."""
+
+    # nvmlClocksEventReasons bits; 0x1 (idle) is the normal state, not a limit.
+    REASONS = [(0x4, "Power (software cap)"), (0x80, "Power brake"), (0x20, "Thermal (software)"),
+               (0x40, "Thermal (hardware)"), (0x8, "Hardware slowdown"), (0x2, "Application clocks"),
+               (0x10, "Sync boost")]
+    CLOCKS = [(0, "Graphics"), (1, "SM"), (2, "Memory"), (3, "Video")]
+    UNSIGNED_MAX = 0xFFFFFFFFFFFFFFFF
+
+    def __init__(self):
+        self.lib = C.CDLL("libnvidia-ml.so.1")
+        if self.lib.nvmlInit_v2() != 0:
+            raise OSError("nvmlInit failed")
+        count = C.c_uint()
+        self.lib.nvmlDeviceGetCount_v2(C.byref(count))
+        self.handles = []
+        for i in range(count.value):
+            handle = C.c_void_p()
+            if self.lib.nvmlDeviceGetHandleByIndex_v2(i, C.byref(handle)) == 0:
+                self.handles.append(handle)
+        self.last_util_ts = 0
+        self.ticks = 0
+        self.pcie = {}
+        self.cache = {}
+        # Maximum clocks never change, and each NVML call costs a few ms.
+        self.max_clocks = {id(h): {kind: self._get("nvmlDeviceGetMaxClockInfo", h, kind) for kind, _ in self.CLOCKS}
+                           for h in self.handles}
+
+    def _get(self, name, handle, *args, ctype=C.c_uint):
+        fn = getattr(self.lib, name, None)
+        if fn is None:
+            return None
+        value = ctype()
+        return value.value if fn(handle, *args, C.byref(value)) == 0 else None
+
+    def _text(self, name, *args, size=96):
+        fn = getattr(self.lib, name, None)
+        buf = C.create_string_buffer(size)
+        return buf.value.decode() if fn is not None and fn(*args, buf, size) == 0 else None
+
+    def info(self, h):
+        mem = NvMemory()
+        has_mem = self.lib.nvmlDeviceGetMemoryInfo(h, C.byref(mem)) == 0
+        major, minor = C.c_int(), C.c_int()
+        cc = self.lib.nvmlDeviceGetCudaComputeCapability(h, C.byref(major), C.byref(minor)) == 0
+        limit = self._get("nvmlDeviceGetEnforcedPowerLimit", h)
+        gen = self._get("nvmlDeviceGetMaxPcieLinkGeneration", h)
+        width = self._get("nvmlDeviceGetMaxPcieLinkWidth", h)
+        cores = self._get("nvmlDeviceGetNumGpuCores", h)
+        details = [
+            ["Driver", "NVIDIA " + (self._text("nvmlSystemGetDriverVersion", size=80) or "?")],
+            ["CUDA capability", "%d.%d" % (major.value, minor.value) if cc else None],
+            ["CUDA cores", str(cores) if cores else None],
+            ["Memory", "%.0f GiB dedicated" % (mem.total / 2**30) if has_mem else None],
+            ["Power limit", "%.0f W" % (limit / 1000) if limit else None],
+            ["PCIe link", "Gen %s x%s" % (gen, width) if gen and width else None],
+            ["VBIOS", self._text("nvmlDeviceGetVbiosVersion", h, size=32)],
+        ]
+        return {
+            "vendor": "nvidia",
+            "name": self._text("nvmlDeviceGetName", h),
+            "max_mhz": self._get("nvmlDeviceGetMaxClockInfo", h, 0),
+            "unified": False,
+            "throttle_kinds": [label for _, label in self.REASONS],
+            "details": [d for d in details if d[1]],
+        }
+
+    def sample(self, h, dt):
+        util = NvUtil()
+        has_util = self.lib.nvmlDeviceGetUtilizationRates(h, C.byref(util)) == 0
+        mem = NvMemory()
+        has_mem = self.lib.nvmlDeviceGetMemoryInfo(h, C.byref(mem)) == 0
+        period = C.c_uint()
+        enc, dec = C.c_uint(), C.c_uint()
+        has_enc = self.lib.nvmlDeviceGetEncoderUtilization(h, C.byref(enc), C.byref(period)) == 0
+        has_dec = self.lib.nvmlDeviceGetDecoderUtilization(h, C.byref(dec), C.byref(period)) == 0
+        power = self._get("nvmlDeviceGetPowerUsage", h)
+        cap = self._get("nvmlDeviceGetEnforcedPowerLimit", h)
+        pstate = self._get("nvmlDeviceGetPerformanceState", h, ctype=C.c_int)
+        # Each PCIe throughput call samples the bus for 20 ms, so refresh it
+        # every fifth tick rather than spend 40 ms of every second on it.
+        self.ticks += 1
+        if self.ticks % 5 == 1 or id(h) not in self.pcie:
+            self.pcie[id(h)] = (self._get("nvmlDeviceGetPcieThroughput", h, 1), self._get("nvmlDeviceGetPcieThroughput", h, 0))
+        rx, tx = self.pcie[id(h)]
+        # NVML is slow on some calls: throttle reasons take 16-33 ms and each
+        # clock ~3.5 ms on a T400. Throttling is read every other second and
+        # the SM and video clocks every fifth, the rest every second.
+        cache = self.cache.setdefault(id(h), {})
+        if self.ticks % 2 == 1 or "reasons" not in cache:
+            reasons = self._get("nvmlDeviceGetCurrentClocksEventReasons", h, ctype=C.c_ulonglong)
+            if reasons is None:
+                reasons = self._get("nvmlDeviceGetCurrentClocksThrottleReasons", h, ctype=C.c_ulonglong)
+            cache["reasons"] = reasons
+        reasons = cache["reasons"]
+        clocks = []
+        for kind, label in self.CLOCKS:
+            if kind in (0, 2) or self.ticks % 5 == 1 or kind not in cache:
+                cache[kind] = self._get("nvmlDeviceGetClockInfo", h, kind)
+            clocks.append({"name": label, "mhz": cache[kind], "max": self.max_clocks[id(h)][kind]})
+        block = {
+            "busy": util.gpu if has_util else None,
+            "mem_busy": util.memory if has_util else None,
+            "mhz": clocks[0]["mhz"],
+            "temp_c": self._get("nvmlDeviceGetTemperature", h, 0),
+            "power_w": round(power / 1000, 1) if power is not None else None,
+            "cap_w": round(cap / 1000) if cap else None,
+            "enc": enc.value if has_enc else None,
+            "dec": dec.value if has_dec else None,
+            "media": max(enc.value if has_enc else 0, dec.value if has_dec else 0) if (has_enc or has_dec) else None,
+            "fan": self._get("nvmlDeviceGetFanSpeed", h),
+            "pstate": "P%d" % pstate if pstate is not None and pstate < 32 else None,
+            "pcie_rx_bps": rx * 1024 if rx is not None else None,
+            "pcie_tx_bps": tx * 1024 if tx is not None else None,
+            "clock_table": clocks,
+            "vram_used": mem.used if has_mem else None,
+            "vram_total": mem.total if has_mem else None,
+        }
+        block["socket_w"] = block["power_w"]
+        throttling = [label for bit, label in self.REASONS if reasons and reasons & bit] if reasons is not None else None
+        return block, throttling
+
+    def processes(self, h):
+        """GPU memory for every process on the card (NVML sees them all, not
+        just our own), and each one's SM use since the last call."""
+        out = {}
+        for fn in ("nvmlDeviceGetComputeRunningProcesses_v3", "nvmlDeviceGetGraphicsRunningProcesses_v3"):
+            if not hasattr(self.lib, fn):
+                continue
+            count = C.c_uint(256)
+            procs = (NvProcess * 256)()
+            if getattr(self.lib, fn)(h, C.byref(count), procs) != 0:
+                continue
+            for i in range(min(count.value, 256)):
+                used = procs[i].usedGpuMemory
+                entry = out.setdefault(procs[i].pid, {"mem": 0, "util": None})
+                if used != self.UNSIGNED_MAX:
+                    entry["mem"] = max(entry["mem"], used)
+        # Ask how many samples there are, then fetch those newer than last time.
+        count = C.c_uint(0)
+        self.lib.nvmlDeviceGetProcessUtilization(h, None, C.byref(count), C.c_ulonglong(self.last_util_ts))
+        if count.value:
+            count = C.c_uint(count.value + 16)
+            samples = (NvProcessUtil * count.value)()
+            if self.lib.nvmlDeviceGetProcessUtilization(h, samples, C.byref(count), C.c_ulonglong(self.last_util_ts)) == 0:
+                for i in range(count.value):
+                    s = samples[i]
+                    self.last_util_ts = max(self.last_util_ts, s.timeStamp)
+                    if s.pid:
+                        entry = out.setdefault(s.pid, {"mem": 0, "util": None})
+                        entry["util"] = max(entry["util"] or 0, s.smUtil)
+        for entry in out.values():
+            if entry["util"] is None:
+                entry["util"] = 0
+        return out
+
+
+def load_nvidia():
+    try:
+        nv = Nvidia()
+        return nv if nv.handles else None
+    except (OSError, AttributeError):
+        return None
+
+
 # ---------------------------------------------------------------- discovery
 
 def find_hwmon(name):
@@ -206,6 +394,10 @@ class Agent:
             self.gpu_hwmon = mons[0] if mons else None
         self.cpu_hwmon = find_hwmon("k10temp") or find_hwmon("coretemp")
         self.npu = next(iter(glob.glob("/sys/class/accel/accel*/device")), None)
+        # A discrete NVIDIA card is the GPU worth watching when there is one;
+        # otherwise an AMD GPU. Intel and Jetson backends come later.
+        self.nvidia = load_nvidia()
+        self.primary = "nvidia" if self.nvidia else ("amd" if self.gpu else None)
         self.groups = cpu_groups()
         self.disk = root_disk()
         self.cores = physical_cores(self.groups)
@@ -220,6 +412,30 @@ class Agent:
             gpu_name = m.group(1).strip() if m else None
         if self.gpu and not gpu_name:
             gpu_name = read(self.gpu + "/product_name") or "AMD GPU"
+        gpu_info = None
+        if self.primary == "nvidia":
+            gpu_info = self.nvidia.info(self.nvidia.handles[0])
+        elif self.primary == "amd":
+            metrics = read_gpu_metrics(self.gpu + "/gpu_metrics")
+            vram = read_int(self.gpu + "/mem_info_vram_total")
+            gtt = read_int(self.gpu + "/mem_info_gtt_total")
+            gpu_info = {
+                "vendor": "amd",
+                "name": gpu_name,
+                "max_mhz": max_sclk(self.gpu),
+                # gpu_metrics format 3 is the APU table (Strix Point/Halo):
+                # the GPU borrows system RAM, so memory is shown as one pool.
+                "unified": metrics is not None,
+                "throttle_kinds": [label for _, label in THROTTLES],
+                "details": [d for d in [
+                    ["Driver", "amdgpu"],
+                    ["VRAM carve-out", "%.0f GiB" % (vram / 2**30) if vram else None],
+                    ["Shared (GTT)", "%.0f GiB" % (gtt / 2**30) if gtt else None],
+                    ["Max shader clock", "%s MHz" % max_sclk(self.gpu) if max_sclk(self.gpu) else None],
+                ] if d[1]],
+            }
+        if gpu_info:
+            gpu_name = gpu_info["name"]
         return {
             "type": "hello",
             "version": 1,
@@ -230,7 +446,8 @@ class Agent:
             "ccds": self.groups,
             "cpu_max_mhz": (read_int("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq") or 0) // 1000 or None,
             "gpu_name": gpu_name,
-            "gpu_max_mhz": max_sclk(self.gpu) if self.gpu else None,
+            "gpu_max_mhz": gpu_info["max_mhz"] if gpu_info else None,
+            "gpu": gpu_info,
             "cores": physical_cores(self.groups),
             "cpu_min_mhz": (read_int("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq") or 0) // 1000 or None,
             "cpu_driver": read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver"),
@@ -238,7 +455,7 @@ class Agent:
             "cpu_epp": read("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
             "l3": read("/sys/devices/system/cpu/cpu0/cache/index3/size"),
             "virtualization": "svm" in (read("/proc/cpuinfo") or "") or "vmx" in (read("/proc/cpuinfo") or ""),
-            "dpm": {name: dpm_levels(self.gpu, name) for name in ("sclk", "mclk", "fclk", "socclk")} if self.gpu else {},
+            "dpm": {name: dpm_levels(self.gpu, name) for name in ("sclk", "mclk", "fclk", "socclk")} if self.primary == "amd" else {},
             "npu": bool(self.npu),
             "interval": INTERVAL,
         }
@@ -323,7 +540,7 @@ class Agent:
 
     # -- GPU, NPU, power and throttling
     def gpu_block(self, metrics):
-        if not self.gpu:
+        if self.primary != "amd":
             return None
         h = self.gpu_hwmon
         freq = read_int(h + "/freq1_input") if h else None
@@ -341,6 +558,7 @@ class Agent:
             "gfx_w": None, "cores_w": None, "media": None,
             "dram_read_mbs": None, "dram_write_mbs": None,
         }
+        out["power_w"] = out["socket_w"]
         if metrics:
             out["gfx_w"] = round(metrics.average_gfx_power / 1000, 1) if valid(metrics.average_gfx_power, 0xFFFFFFFF) is not None else None
             out["cores_w"] = round(metrics.average_all_core_power / 1000, 1) if valid(metrics.average_all_core_power, 0xFFFFFFFF) is not None else None
@@ -350,6 +568,16 @@ class Agent:
             out["apu_w"] = round(metrics.average_apu_power / 1000, 1) if valid(metrics.average_apu_power, 0xFFFFFFFF) is not None else None
             out["temp_gfx_c"] = round(metrics.temperature_gfx / 100, 1) if valid(metrics.temperature_gfx) else None
             out["temp_soc_c"] = round(metrics.temperature_soc / 100, 1) if valid(metrics.temperature_soc) else None
+            levels = lambda name: dpm_levels(self.gpu, name)
+            out["clock_table"] = [
+                {"name": "Shader", "mhz": out["mhz"], "levels": levels("sclk")},
+                {"name": "Memory", "mhz": valid(metrics.average_uclk_frequency), "levels": levels("mclk")},
+                {"name": "Fabric", "mhz": valid(metrics.average_fclk_frequency), "levels": levels("fclk")},
+                {"name": "SoC", "mhz": valid(metrics.average_socclk_frequency), "levels": levels("socclk")},
+                {"name": "Video", "mhz": valid(metrics.average_vclk_frequency)},
+                {"name": "Video processing", "mhz": valid(metrics.average_vpeclk_frequency)},
+                {"name": "NPU", "mhz": valid(metrics.average_ipuclk_frequency)},
+            ]
             out["clocks"] = {
                 "gfx": valid(metrics.average_gfxclk_frequency),
                 "uclk": valid(metrics.average_uclk_frequency),
@@ -403,9 +631,13 @@ class Agent:
             "swap_used": info.get("SwapTotal", 0) - info.get("SwapFree", 0),
             "gtt_total": None, "gtt_used": None, "vram_total": None, "vram_used": None,
         }
-        if self.gpu:
+        if self.primary == "amd":
             for k in ("gtt_total", "gtt_used", "vram_total", "vram_used"):
                 out[k] = read_int(self.gpu + "/mem_info_" + k)
+        elif self.primary == "nvidia":
+            mem = NvMemory()
+            if self.nvidia.lib.nvmlDeviceGetMemoryInfo(self.nvidia.handles[0], C.byref(mem)) == 0:
+                out["vram_total"], out["vram_used"] = mem.total, mem.used
         return out
 
     # -- Disks and network
@@ -517,7 +749,17 @@ class Agent:
         for key in [k for k in self.prev if k[0] == "proc" and k[1] not in live]:
             del self.prev[key]
 
-        own = [p for p in procs if self._owned(p["pid"])]
+        if self.primary == "nvidia":
+            nv = self.nvidia.processes(self.nvidia.handles[0])
+            for p in procs:
+                entry = nv.get(p["pid"])
+                if entry:
+                    p["gpu_mem"] = entry["mem"] or None
+                    p["gpu_vram"] = entry["mem"]
+                    p["gpu"] = entry["util"]
+        # DRM fdinfo carries GPU memory for AMD (and Intel); NVIDIA's driver
+        # reports through NVML above instead.
+        own = [p for p in procs if self._owned(p["pid"])] if self.primary != "nvidia" else []
         for p in own:
             info = self.gpu_clients(p["pid"])
             if not info:
@@ -540,8 +782,9 @@ class Agent:
             del self.prev[key]
 
         top = sorted(procs, key=lambda p: -p["cpu"])[:15]
+        gpu_busy = [p for p in procs if p["gpu"]]
         gpu_users = [p for p in procs if p["gpu_mem"]]
-        chosen = {p["pid"]: p for p in top + gpu_users}
+        chosen = {p["pid"]: p for p in top + gpu_users + gpu_busy}
         result = sorted(chosen.values(), key=lambda p: (-(p["gpu"] or 0), -p["cpu"]))[:25]
         for p in result:
             p.pop("_start", None)
@@ -561,15 +804,19 @@ class Agent:
         uptime = float((read("/proc/uptime") or "0").split()[0])
         metrics = read_gpu_metrics(self.gpu + "/gpu_metrics") if self.gpu else None
         disks, usage = self.disks(dt)
+        if self.primary == "nvidia":
+            gpu, throttling = self.nvidia.sample(self.nvidia.handles[0], dt)
+        else:
+            gpu, throttling = self.gpu_block(metrics), self.throttling(metrics)
         procs, count = self.processes(dt, uptime)
         return {
             "type": "sample",
             "time": time.time(),
             "uptime": uptime,
             "cpu": self.cpu(dt, metrics),
-            "gpu": self.gpu_block(metrics),
+            "gpu": gpu,
             "npu": self.npu_block(metrics),
-            "throttling": self.throttling(metrics),
+            "throttling": throttling,
             "memory": self.memory(),
             "disks": disks,
             "root_fs": usage,

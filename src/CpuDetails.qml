@@ -256,7 +256,7 @@ Flickable {
                     Layout.fillWidth: true
                     Layout.topMargin: 6
                     spacing: 14
-                    Text { text: qsTr("CCD %1").arg(ccdSection.index); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    Text { text: (root.hello.cpu_model || "").indexOf("AMD") >= 0 ? qsTr("CCD %1").arg(ccdSection.index) : qsTr("Cores"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                     Text {
                         text: qsTr("%1 cores · %2 threads · one shared L3 cache").arg(ccdSection.stats.cores).arg(ccdSection.stats.threads)
                         color: S.dim; font.pixelSize: 12
