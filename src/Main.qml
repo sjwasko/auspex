@@ -1,0 +1,392 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+import "Style.js" as S
+import "Format.js" as F
+
+ApplicationWindow {
+    id: win
+    width: 1440
+    height: 940
+    minimumWidth: 1040
+    minimumHeight: 680
+    visible: true
+    title: host ? qsTr("halo — %1").arg(host.hello.host || host.name) : "halo"
+    color: S.window
+
+    Material.theme: Material.Dark
+    Material.accent: theme.accent
+    Material.roundedScale: theme.radius
+
+    readonly property var host: backend.current
+    readonly property var sample: host ? host.sample : ({})
+    readonly property bool hasData: host && host.sample && host.sample.cpu !== undefined
+    property bool helpVisible: false
+    property real now: Date.now()
+
+    Timer { interval: 1000; running: true; repeat: true; onTriggered: win.now = Date.now() }
+    // HALO_SCREENSHOT_SIZE=944x504 checks the layout at a tiled size.
+    Component.onCompleted: {
+        var size = screenshotSize.split("x")
+        if (size.length === 2) { win.minimumWidth = 0; win.minimumHeight = 0; win.width = +size[0]; win.height = +size[1] }
+    }
+    Timer {
+        interval: 14000
+        running: screenshotPath !== ""
+        onTriggered: page.grabToImage(function (result) {
+            result.saveToFile(screenshotPath)
+            Qt.quit()
+        })
+    }
+
+    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
+    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; onActivated: if (win.host) win.host.paused = !win.host.paused }
+    Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; onActivated: if (win.host) win.host.reconnect() }
+    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; onActivated: processes.cycleSort() }
+    Shortcut { sequence: "J"; context: Qt.ApplicationShortcut; onActivated: backend.currentIndex = (backend.currentIndex + 1) % backend.hosts.length }
+    Shortcut { sequence: "K"; context: Qt.ApplicationShortcut; onActivated: backend.currentIndex = (backend.currentIndex + backend.hosts.length - 1) % backend.hosts.length }
+    Repeater {
+        model: Math.min(9, backend.hosts.length)
+        delegate: Item {
+            required property int index
+            Shortcut { sequence: "" + (index + 1); context: Qt.ApplicationShortcut; onActivated: backend.currentIndex = index }
+        }
+    }
+
+    function statusColor(h) {
+        if (!h) return S.faint
+        if (h.status === "live") return h.paused ? S.warn : S.good
+        if (h.status === "error" || h.status === "stale") return S.bad
+        return S.warn
+    }
+    function statusText(h) {
+        if (!h) return ""
+        if (h.status === "live") return h.paused ? qsTr("paused") : qsTr("live")
+        if (h.status === "connecting") return qsTr("connecting")
+        if (h.status === "stale") return qsTr("stale")
+        if (h.status === "error") return qsTr("disconnected")
+        return qsTr("idle")
+    }
+
+    // Right-to-left languages mirror the window; the Translator sets the
+    // application's layout direction.
+    Item {
+        id: page
+        anchors.fill: parent
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            // ---------------------------------------------------- sidebar
+            Rectangle {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 220
+                color: "#121215"
+                Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: S.border }
+
+                ColumnLayout {
+                    anchors { fill: parent; margins: 14 }
+                    spacing: 6
+
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 14
+                        Rectangle {
+                            width: 26; height: 26; radius: 13
+                            color: "transparent"
+                            border.color: theme.accent
+                            border.width: 3
+                            Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: theme.accent }
+                        }
+                        Text { text: "halo"; color: S.text; font.pixelSize: 20; font.weight: Font.Bold; font.letterSpacing: 1 }
+                    }
+
+                    Text { text: qsTr("Hosts"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2 }
+                    Repeater {
+                        model: backend.hosts
+                        delegate: Rectangle {
+                            id: hostRow
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 44
+                            radius: Math.min(6, theme.radius)
+                            color: backend.currentIndex === index ? Qt.rgba(1, 1, 1, 0.06) : hover.hovered ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
+                            border.color: backend.currentIndex === index ? theme.accent : "transparent"
+                            HoverHandler { id: hover }
+                            TapHandler { onTapped: backend.currentIndex = hostRow.index }
+                            RowLayout {
+                                anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
+                                spacing: 10
+                                Rectangle { width: 9; height: 9; radius: 4.5; color: win.statusColor(hostRow.modelData) }
+                                ColumnLayout {
+                                    spacing: 0
+                                    Layout.fillWidth: true
+                                    Text { text: hostRow.modelData.name; color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    Text {
+                                        text: hostRow.modelData.status === "live" && hostRow.modelData.sample.cpu
+                                              ? qsTr("CPU %1 · GPU %2").arg(F.pct(hostRow.modelData.sample.cpu.util)).arg(F.pct(hostRow.modelData.sample.gpu ? hostRow.modelData.sample.gpu.busy : null))
+                                              : win.statusText(hostRow.modelData)
+                                        color: S.dim; font.pixelSize: 11
+                                    }
+                                }
+                                Text { text: hostRow.index < 9 ? "" + (hostRow.index + 1) : ""; color: S.faint; font.pixelSize: 11 }
+                            }
+                        }
+                    }
+
+                    // Alerts are things worth looking up from a render for.
+                    Text {
+                        text: qsTr("Alerts")
+                        color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold
+                        Layout.topMargin: 18
+                        visible: alerts.count > 0
+                    }
+                    Repeater {
+                        id: alerts
+                        model: {
+                            var list = []
+                            if (!win.hasData) return list
+                            var t = win.sample.throttling || []
+                            for (var i = 0; i < t.length; i++) list.push(qsTr("Throttling: %1").arg(t[i]))
+                            var c = win.sample.cpu || {}, g = win.sample.gpu || {}, m = win.sample.memory || {}
+                            if (c.temp_c >= 95) list.push(qsTr("CPU at %1").arg(F.temp(c.temp_c)))
+                            if (g.temp_c >= 95) list.push(qsTr("GPU at %1").arg(F.temp(g.temp_c)))
+                            if (m.gtt_total && m.gtt_used / m.gtt_total > 0.9) list.push(qsTr("GPU memory over 90%"))
+                            if (m.total && m.available / m.total < 0.05) list.push(qsTr("Memory almost full"))
+                            if (m.swap_used > 1073741824) list.push(qsTr("Swapping %1").arg(F.bytes(m.swap_used)))
+                            return list
+                        }
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text { text: "⚠"; color: S.warn; font.pixelSize: 12 }
+                            Text { text: modelData; color: S.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+                    Text { text: qsTr("? for shortcuts"); color: S.faint; font.pixelSize: 11 }
+                }
+            }
+
+            // ---------------------------------------------------- overview
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+
+                // Header
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 64
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    spacing: 14
+                    ColumnLayout {
+                        spacing: 1
+                        Text { text: qsTr("Overview"); color: S.text; font.pixelSize: 22; font.weight: Font.DemiBold }
+                        Text {
+                            text: win.host && win.host.hello.cpu_model
+                                  ? [win.host.hello.host, win.host.hello.cpu_model, win.host.hello.npu ? qsTr("NPU") : ""].filter(function (s) { return s }).join("  ·  ")
+                                  : (win.host ? win.host.name : "")
+                            color: S.dim; font.pixelSize: 12
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        visible: win.hasData
+                        text: qsTr("up %1").arg(F.duration(win.sample.uptime))
+                        color: S.dim; font.pixelSize: 12
+                    }
+                    Rectangle {
+                        Layout.preferredHeight: 26
+                        Layout.preferredWidth: pill.implicitWidth + 22
+                        radius: Math.min(13, theme.radius > 0 ? 13 : 0)
+                        color: Qt.rgba(1, 1, 1, 0.05)
+                        border.color: S.border
+                        RowLayout {
+                            id: pill
+                            anchors.centerIn: parent
+                            spacing: 7
+                            Rectangle { width: 8; height: 8; radius: 4; color: win.statusColor(win.host) }
+                            Text { text: win.statusText(win.host); color: S.text; font.pixelSize: 12 }
+                        }
+                    }
+                }
+
+                // Panels. Hyprland tiles windows below their minimum size, so
+                // the page scrolls rather than squeezing panels shut.
+                Flickable {
+                    id: scroller
+                    visible: win.hasData
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: Math.max(height, 1040)
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                GridLayout {
+                    id: grid
+                    x: 20
+                    width: scroller.width - 40
+                    height: scroller.contentHeight
+                    columns: 2
+                    columnSpacing: 12
+                    rowSpacing: 12
+
+                    CpuPanel {
+                        host: win.host
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 310
+                        Layout.maximumHeight: 310
+                    }
+                    GpuPanel {
+                        host: win.host
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 310
+                        Layout.maximumHeight: 310
+                    }
+                    MemoryPanel {
+                        host: win.host
+                        Layout.columnSpan: 2
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 150
+                        Layout.maximumHeight: 150
+                    }
+                    SmallPanels {
+                        host: win.host
+                        Layout.columnSpan: 2
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 128
+                        Layout.maximumHeight: 128
+                    }
+                    ProcessTable {
+                        id: processes
+                        host: win.host
+                        Layout.columnSpan: 2
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 230
+                    }
+                }
+                }
+
+                // Shown until the first sample arrives, and after a failure.
+                Item {
+                    visible: !win.hasData
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        width: Math.min(560, parent.width - 40)
+                        spacing: 10
+                        BusyIndicator { Layout.alignment: Qt.AlignHCenter; running: win.host && win.host.status === "connecting" }
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: !win.host ? "" : win.host.status === "error" ? qsTr("Can't reach %1").arg(win.host.name) : qsTr("Connecting to %1…").arg(win.host.name)
+                            color: S.text; font.pixelSize: 18; font.weight: Font.DemiBold
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            visible: win.host && win.host.error !== ""
+                            text: win.host ? win.host.error : ""
+                            color: S.bad; font.pixelSize: 13; font.family: "monospace"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            visible: win.host && win.host.status === "error"
+                            text: qsTr("halo runs its agent with “ssh %1 python3”, so this machine needs key-based SSH access and the other one needs Python 3. Retrying on its own; press R to retry now.").arg(win.host ? win.host.name : "")
+                            color: S.dim; font.pixelSize: 12
+                        }
+                    }
+                }
+
+                // Footer
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    spacing: 16
+                    Text {
+                        text: win.hasData
+                              ? qsTr("Agent sampling every %1 s · %2 ms per sample · updated %3 s ago")
+                                    .arg(F.num(win.host.hello.interval || 1, 0))
+                                    .arg(F.num(win.sample.cost_ms, 0))
+                                    .arg(F.num(Math.max(0, (win.now - win.host.lastUpdate) / 1000), 0))
+                              : ""
+                        color: S.faint; font.pixelSize: 11
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: win.host && win.host.paused ? qsTr("Paused · Space resumes") : qsTr("Space pauses")
+                        color: win.host && win.host.paused ? S.warn : S.faint
+                        font.pixelSize: 11
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------- shortcuts
+        Rectangle {
+            anchors.fill: parent
+            visible: win.helpVisible
+            color: Qt.rgba(0, 0, 0, 0.6)
+            TapHandler { onTapped: win.helpVisible = false }
+            Rectangle {
+                anchors.centerIn: parent
+                width: 380
+                height: helpColumn.implicitHeight + 40
+                color: S.panelRaised
+                border.color: S.border
+                radius: theme.radius
+                ColumnLayout {
+                    id: helpColumn
+                    anchors { fill: parent; margins: 20 }
+                    spacing: 8
+                    Text { text: qsTr("Keyboard shortcuts"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold; Layout.bottomMargin: 6 }
+                    Repeater {
+                        model: [
+                            ["1 – 9", qsTr("Show host 1 to 9")],
+                            ["J / K", qsTr("Next / previous host")],
+                            ["Space", qsTr("Pause or resume the numbers")],
+                            ["S", qsTr("Change the process sort")],
+                            ["R", qsTr("Reconnect now")],
+                            ["?", qsTr("Show or hide shortcuts")],
+                            ["Q", qsTr("Quit")]
+                        ]
+                        delegate: RowLayout {
+                            required property var modelData
+                            spacing: 14
+                            Rectangle {
+                                Layout.preferredWidth: 64
+                                Layout.preferredHeight: 24
+                                radius: Math.min(4, theme.radius)
+                                color: S.track
+                                Text { anchors.centerIn: parent; text: modelData[0]; color: S.text; font.pixelSize: 12; font.family: "monospace" }
+                            }
+                            Text { text: modelData[1]; color: S.dim; font.pixelSize: 13 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

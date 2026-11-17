@@ -1,0 +1,89 @@
+#pragma once
+
+#include <QByteArray>
+#include <QObject>
+#include <QProcess>
+#include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
+
+// One watched machine. Starts the bundled agent there over SSH (or locally
+// for "localhost"), reads its JSON lines, and keeps a short history of the
+// numbers the graphs draw. Reconnects on its own with a growing delay.
+class HostConnection : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString name READ name CONSTANT)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QString error READ error NOTIFY statusChanged)
+    Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
+    Q_PROPERTY(QVariantMap hello READ hello NOTIFY helloChanged)
+    Q_PROPERTY(QVariantMap sample READ sample NOTIFY sampleChanged)
+    Q_PROPERTY(qint64 lastUpdate READ lastUpdate NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList cpuHistory READ cpuHistory NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList gpuHistory READ gpuHistory NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList gpuMemoryHistory READ gpuMemoryHistory NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList powerHistory READ powerHistory NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList npuHistory READ npuHistory NOTIFY sampleChanged)
+
+public:
+    static constexpr int HistoryLength = 120;
+
+    explicit HostConnection(const QString &name, QObject *parent = nullptr);
+    ~HostConnection() override;
+
+    QString name() const { return m_name; }
+    QString status() const { return m_status; }
+    QString error() const { return m_error; }
+    bool paused() const { return m_paused; }
+    void setPaused(bool paused);
+    QVariantMap hello() const { return m_hello; }
+    QVariantMap sample() const { return m_sample; }
+    qint64 lastUpdate() const { return m_lastUpdate; }
+    QVariantList cpuHistory() const { return toList(m_cpu); }
+    QVariantList gpuHistory() const { return toList(m_gpu); }
+    QVariantList gpuMemoryHistory() const { return toList(m_gpuMemory); }
+    QVariantList powerHistory() const { return toList(m_power); }
+    QVariantList npuHistory() const { return toList(m_npu); }
+
+    // The program and arguments that start the agent for a host.
+    static QStringList command(const QString &host, QString *program);
+    static bool isLocal(const QString &host);
+    static QByteArray agentScript();
+
+    // Public so tests can feed lines without a process.
+    void handleLine(const QByteArray &line);
+
+    Q_INVOKABLE void start();
+    Q_INVOKABLE void stop();
+    Q_INVOKABLE void reconnect();
+
+signals:
+    void statusChanged();
+    void pausedChanged();
+    void helloChanged();
+    void sampleChanged();
+
+private:
+    void setStatus(const QString &status, const QString &error = {});
+    void readOutput();
+    void processEnded();
+    void checkStale();
+    static void push(QList<double> &history, double value);
+    static QVariantList toList(const QList<double> &history);
+
+    QString m_name;
+    QString m_status = "idle";
+    QString m_error;
+    bool m_paused = false;
+    bool m_stopping = false;
+    QProcess m_process;
+    QByteArray m_buffer;
+    QByteArray m_stderr;
+    QTimer m_retry;
+    QTimer m_staleCheck;
+    int m_retryDelay = 2;
+    QVariantMap m_hello;
+    QVariantMap m_sample;
+    qint64 m_lastUpdate = 0;
+    QList<double> m_cpu, m_gpu, m_gpuMemory, m_power, m_npu;
+};

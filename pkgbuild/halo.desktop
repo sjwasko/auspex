@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Halo
+Comment=Watch CPU, GPU, NPU and memory on another machine
+Exec=halo
+Icon=halo
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=halo

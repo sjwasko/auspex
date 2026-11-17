@@ -1,0 +1,70 @@
+# halo
+
+![halo watching a Ryzen AI Max+ 395](docs/screenshot.png)
+
+A desktop monitor for watching another machine's CPU, GPU, NPU, memory, disk
+and network while it renders video or runs AI jobs. It is built for AMD APUs
+like the Ryzen AI Max+ 395 (Strix Halo), where the CPU and GPU share one pool
+of memory and most tools only show the GPU's small reserved slice of it.
+
+## How it works
+
+halo runs `ssh <host> python3 -u -` and sends its bundled agent
+(`src/agent/halo-agent.py`) over stdin. The agent reads `/proc` and `/sys`
+once a second and prints one JSON line per sample. Nothing is installed on the
+watched machine, no port is opened, and no root is needed; it only needs
+Python 3.8+ there and key-based SSH from here.
+
+What it shows that other monitors miss on these chips:
+
+- **Unified memory**: system RAM, GPU memory borrowed through GTT, and the
+  VRAM carve-out in one bar, plus how much room is left for the GPU.
+- **GPU memory per process**, from DRM fdinfo (your own processes; other
+  users' need root to read).
+- **Power and throttling** from the SMU's `gpu_metrics` table: whole-chip,
+  core and graphics power, and which limit (sustained, fast, slow power;
+  CPU, GPU or SoC temperature) is holding the clocks back.
+- **CPU by CCD**: every thread's load, grouped by the L3 cache it shares.
+- **NPU and media engine** activity.
+
+## Use
+
+```sh
+halo sw-nimo              # watch one host
+halo sw-nimo box2         # several; switch with 1–9 or J/K
+halo localhost            # this machine
+halo agent | ssh host python3 -u -    # run the agent by hand
+```
+
+With no arguments halo reads `~/.config/halo/hosts` (one host per line, `#`
+comments allowed) and falls back to `localhost`.
+
+| Key     | Action                       |
+|---------|------------------------------|
+| `1`–`9` | Show host 1 to 9             |
+| `J`/`K` | Next / previous host         |
+| `Space` | Pause or resume the numbers  |
+| `S`     | Change the process sort      |
+| `R`     | Reconnect now                |
+| `?`     | Show or hide shortcuts       |
+| `Q`     | Quit                         |
+
+## Build
+
+```sh
+bin/build      # build/halo
+bin/test       # Qt tests, including one run of the real agent
+bin/install    # makepkg -fsi: installs halo and its launcher entry
+```
+
+`HALO_SCREENSHOT=out.png [HALO_SCREENSHOT_SIZE=944x504] build/halo host`
+renders the window offscreen after a few samples and quits.
+
+## Limits
+
+- Per-process GPU *activity* needs `drm-engine-*` lines in fdinfo, which
+  amdgpu does not report on every kernel; the column shows "—" without them.
+- The NPU reports activity only through `gpu_metrics`; with no table it shows
+  just whether the NPU is awake.
+- The `gpu_metrics` decoding covers format 3 (Strix Point and Strix Halo).
+  Other AMD GPUs still get busy %, clocks, temperature, power and memory.

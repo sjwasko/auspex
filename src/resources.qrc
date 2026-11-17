@@ -1,0 +1,17 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="Panel.qml">Panel.qml</file>
+        <file alias="Meter.qml">Meter.qml</file>
+        <file alias="Stat.qml">Stat.qml</file>
+        <file alias="CpuPanel.qml">CpuPanel.qml</file>
+        <file alias="GpuPanel.qml">GpuPanel.qml</file>
+        <file alias="MemoryPanel.qml">MemoryPanel.qml</file>
+        <file alias="SmallPanels.qml">SmallPanels.qml</file>
+        <file alias="ProcessTable.qml">ProcessTable.qml</file>
+        <file alias="Style.js">Style.js</file>
+        <file alias="Format.js">Format.js</file>
+        <file alias="agent/halo-agent.py">agent/halo-agent.py</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+    </qresource>
+</RCC>

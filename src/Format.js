@@ -1,0 +1,45 @@
+.pragma library
+
+function missing(v) { return v === null || v === undefined || (typeof v === "number" && isNaN(v)) }
+
+function num(v, digits) {
+    if (missing(v)) return "—"
+    return Number(v).toLocaleString(Qt.locale(), 'f', digits === undefined ? 0 : digits)
+}
+
+var units = ["B", "KiB", "MiB", "GiB", "TiB"]
+
+function bytes(b, digits) {
+    if (missing(b)) return "—"
+    var i = 0
+    while (Math.abs(b) >= 1024 && i < units.length - 1) { b /= 1024; i++ }
+    return num(b, i < 2 ? 0 : (digits === undefined ? 1 : digits)) + " " + units[i]
+}
+
+function gib(b, digits) {
+    if (missing(b)) return "—"
+    return num(b / 1073741824, digits === undefined ? 1 : digits)
+}
+
+function rate(bps) { return missing(bps) ? "—" : bytes(bps) + "/s" }
+
+function pct(v, digits) { return missing(v) ? "—" : num(v, digits || 0) + "%" }
+
+function watts(v) { return missing(v) ? "—" : num(v, v < 10 ? 1 : 0) + " W" }
+
+function mhz(v) {
+    if (missing(v)) return "—"
+    return v >= 1000 ? num(v / 1000, 2) + " GHz" : num(v) + " MHz"
+}
+
+function temp(v) { return missing(v) ? "—" : num(v) + " °C" }
+
+function duration(s) {
+    if (missing(s)) return "—"
+    s = Math.max(0, Math.round(s))
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60
+    function two(n) { return n < 10 ? "0" + n : "" + n }
+    if (d > 0) return d + "d " + two(h) + "h"
+    if (h > 0) return h + "h " + two(m) + "m"
+    return m + "m " + two(sec) + "s"
+}

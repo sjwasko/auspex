@@ -1,0 +1,116 @@
+import QtQuick
+import QtQuick.Layouts
+import Halo
+import "Style.js" as S
+import "Format.js" as F
+
+// The row of four small cards under the memory bar.
+RowLayout {
+    id: root
+    property var host
+    readonly property var sample: host ? host.sample : ({})
+    readonly property var npu: sample.npu || null
+    readonly property var gpu: sample.gpu || ({})
+    readonly property var disk: sample.disks && sample.disks.length ? sample.disks[0] : null
+    readonly property var fs: sample.root_fs || null
+    readonly property var nets: sample.net || []
+    readonly property var throttling: sample.throttling || []
+    spacing: 12
+
+    Panel {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        title: qsTr("NPU")
+        note: root.npu ? (root.npu.awake ? qsTr("awake") : qsTr("asleep")) : ""
+        value: root.npu ? F.pct(root.npu.activity) : qsTr("None")
+        valueColor: S.npu
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 6
+            Graph {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                values: root.host ? root.host.npuHistory : []
+                color: S.npu
+            }
+            Text {
+                text: !root.npu ? qsTr("No NPU found")
+                     : qsTr("Power %1 · state %2").arg(F.watts(root.npu.power_w)).arg(root.npu.state || "—")
+                color: S.dim; font.pixelSize: 12
+            }
+        }
+    }
+
+    Panel {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        title: qsTr("Power")
+        note: qsTr("whole chip")
+        value: F.watts(root.gpu.socket_w)
+        valueColor: root.throttling.length ? S.warn : S.text
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 6
+            Graph {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                values: root.host ? root.host.powerHistory : []
+                maximum: Math.max(140, root.gpu.cap_w || 0)
+                color: root.throttling.length ? S.warn : S.text
+            }
+            Text {
+                Layout.fillWidth: true
+                text: root.throttling.length ? qsTr("Throttling: %1").arg(root.throttling.join(", ")) : qsTr("No throttling")
+                color: root.throttling.length ? S.warn : S.dim
+                font.pixelSize: 12
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    Panel {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        title: qsTr("Disk")
+        note: root.disk ? root.disk.name : ""
+        value: root.disk ? F.pct(root.disk.active) : "—"
+        valueColor: S.disk
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 6
+            Meter { label: qsTr("Read"); value: F.rate(root.disk ? root.disk.read_bps : null); fraction: -1 }
+            Meter { label: qsTr("Write"); value: F.rate(root.disk ? root.disk.write_bps : null); fraction: -1 }
+            Item { Layout.fillHeight: true }
+            Meter {
+                label: qsTr("Space used")
+                value: root.fs ? qsTr("%1 / %2").arg(F.bytes(root.fs.used, 0)).arg(F.bytes(root.fs.total, 0)) : "—"
+                fraction: root.fs ? root.fs.used / root.fs.total : 0
+                color: S.disk
+            }
+        }
+    }
+
+    Panel {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        title: qsTr("Network")
+        note: root.nets.length ? root.nets[0].name : ""
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 6
+            Repeater {
+                model: root.nets.slice(0, 2)
+                delegate: ColumnLayout {
+                    required property var modelData
+                    spacing: 2
+                    Text { text: modelData.name; color: S.dim; font.pixelSize: 11 }
+                    Text {
+                        text: qsTr("↓ %1   ↑ %2").arg(F.rate(modelData.rx_bps)).arg(F.rate(modelData.tx_bps))
+                        color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                    }
+                }
+            }
+            Item { Layout.fillHeight: true }
+        }
+    }
+}
