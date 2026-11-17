@@ -50,28 +50,137 @@ Flickable {
         width: root.width - 40
         spacing: 12
 
-        // Headline numbers.
+        // TMOG's Performance › CPU block: an LED bar, then a framed graph
+        // per logical processor, then the numbers and the specs.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 70
+            Layout.preferredHeight: cpuBlock.implicitHeight + 32
             color: S.panel
             border.color: S.border
             radius: theme.radius
-            Flow {
-                anchors { fill: parent; margins: 14 }
-                spacing: 34
-                Stat { label: qsTr("Utilization"); value: F.pct(root.cpu.util); color: S.cpu }
-                Stat { label: qsTr("Average clock"); value: F.mhz(root.average(root.cpu.core_mhz || root.cpu.thread_mhz)) }
-                Stat { label: qsTr("Temperature"); value: F.temp(root.cpu.temp_c); color: root.cpu.temp_c > 90 ? S.bad : S.text }
-                Stat { label: qsTr("Core power"); value: F.watts(root.sum(root.cpu.core_w)) }
-                Stat {
-                    label: qsTr("User · system · I/O wait")
-                    value: root.cpu.split ? qsTr("%1 · %2 · %3").arg(F.pct(root.cpu.split.user)).arg(F.pct(root.cpu.split.system)).arg(F.pct(root.cpu.split.iowait)) : "—"
+
+            ColumnLayout {
+                id: cpuBlock
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: qsTr("CPU"); color: S.text; font.pixelSize: 26; font.weight: Font.Bold }
+                    Item { Layout.fillWidth: true }
+                    Text { text: root.hello.cpu_model || ""; color: S.dim; font.pixelSize: 13 }
                 }
-                Stat { label: qsTr("Context switches"); value: root.cpu.ctxt_s === undefined ? "—" : qsTr("%1/s").arg(F.num(root.cpu.ctxt_s)) }
-                Stat { label: qsTr("Interrupts"); value: root.cpu.intr_s === undefined ? "—" : qsTr("%1/s").arg(F.num(root.cpu.intr_s)) }
-                Stat { label: qsTr("Load average"); value: root.cpu.load ? root.cpu.load.map(function (v) { return F.num(v, 2) }).join("  ") : "—" }
-                Stat { label: qsTr("Waiting on I/O"); value: root.cpu.blocked === undefined ? "—" : "" + root.cpu.blocked }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 14
+                    LedBar {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 24
+                        segments: Math.max(10, Math.floor(width / 16))
+                        gap: 3
+                        value: (root.cpu.util || 0) / 100
+                    }
+                    Text {
+                        text: F.pct(root.cpu.util, 1)
+                        color: S.cpu; font.pixelSize: 22; font.weight: Font.DemiBold
+                        Layout.preferredWidth: 80
+                        horizontalAlignment: Text.AlignRight
+                    }
+                }
+                Text { text: qsTr("%1 logical processors").arg(root.hello.threads || 0); color: S.dim; font.pixelSize: 13 }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    Text { text: qsTr("% Utilization by logical processor"); color: S.dim; font.pixelSize: 13 }
+                    Item { Layout.fillWidth: true }
+                    Row {
+                        spacing: 14
+                        Repeater {
+                            model: [[qsTr("Utilization"), S.cpu], [qsTr("Kernel"), S.kernel]]
+                            delegate: Row {
+                                required property var modelData
+                                spacing: 5
+                                Rectangle { width: 12; height: 2; color: modelData[1]; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: modelData[0]; color: S.dim; font.pixelSize: 11 }
+                            }
+                        }
+                    }
+                }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: root.width > 1100 ? 8 : 4
+                    columnSpacing: 6
+                    rowSpacing: 6
+                    Repeater {
+                        model: root.hello.threads || 0
+                        delegate: ThreadGraph {
+                            required property int index
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.preferredHeight: 74
+                            label: qsTr("CPU %1").arg(index)
+                            values: root.host && root.host.threadHistory[index] ? root.host.threadHistory[index] : []
+                            kernel: root.host && root.host.threadKernelHistory[index] ? root.host.threadKernelHistory[index] : []
+                            offset: root.host ? root.host.sampleCount : 0
+                            util: root.cpu.threads ? root.cpu.threads[index] : null
+                        }
+                    }
+                }
+
+                // The numbers under the grid, as in TMOG.
+                GridLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 10
+                    columns: 5
+                    columnSpacing: 30
+                    rowSpacing: 12
+                    Stat { label: qsTr("Utilization"); value: F.pct(root.cpu.util, 1) }
+                    Stat { label: qsTr("Speed"); value: F.mhz(root.average(root.cpu.core_mhz || root.cpu.thread_mhz)) }
+                    Stat { label: qsTr("Processes"); value: root.host && root.host.sample.process_count ? F.num(root.host.sample.process_count) : "—" }
+                    Stat { label: qsTr("Threads"); value: root.cpu.tasks ? F.num(root.cpu.tasks) : "—" }
+                    Stat { label: qsTr("Up time"); value: F.clock(root.host ? root.host.sample.uptime : null) }
+                    Stat { label: qsTr("Kernel time"); value: root.cpu.split ? F.pct(root.cpu.split.system + root.cpu.split.irq, 1) : "—"; color: S.kernel }
+                    Stat { label: qsTr("I/O wait"); value: root.cpu.split ? F.pct(root.cpu.split.iowait, 1) : "—" }
+                    Stat { label: qsTr("Temperature"); value: F.temp(root.cpu.temp_c); color: root.cpu.temp_c > 90 ? S.bad : S.temperature }
+                    Stat { label: qsTr("Core power"); value: F.watts(root.sum(root.cpu.core_w)) }
+                    Stat { label: qsTr("Load average"); value: root.cpu.load ? root.cpu.load.map(function (v) { return F.num(v, 2) }).join("  ") : "—" }
+                    Stat { label: qsTr("Context switches"); value: root.cpu.ctxt_s === undefined ? "—" : qsTr("%1/s").arg(F.num(root.cpu.ctxt_s)) }
+                    Stat { label: qsTr("Interrupts"); value: root.cpu.intr_s === undefined ? "—" : qsTr("%1/s").arg(F.num(root.cpu.intr_s)) }
+                    Stat { label: qsTr("Waiting on I/O"); value: root.cpu.blocked === undefined ? "—" : "" + root.cpu.blocked }
+                }
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 10
+                    columns: 4
+                    columnSpacing: 16
+                    rowSpacing: 5
+                    Repeater {
+                        model: [
+                            [qsTr("Maximum speed"), F.mhz(root.hello.cpu_max_mhz)],
+                            [qsTr("Sockets"), "1"],
+                            [qsTr("Minimum speed"), F.mhz(root.hello.cpu_min_mhz)],
+                            [qsTr("Physical cores"), "" + root.cores.length],
+                            [qsTr("L3 cache"), root.hello.l3 && root.hello.ccds ? qsTr("%1 × %2").arg(root.hello.ccds.length).arg(root.hello.l3.replace("K", "") >= 1024 ? (root.hello.l3.replace("K", "") / 1024) + " MB" : root.hello.l3) : "—"],
+                            [qsTr("Logical processors"), "" + (root.hello.threads || "—")],
+                            [qsTr("Virtualization"), root.hello.virtualization ? qsTr("Supported") : qsTr("Not available")],
+                            [qsTr("CCDs"), root.hello.ccds ? "" + root.hello.ccds.length : "—"],
+                            [qsTr("Frequency driver"), root.hello.cpu_driver || "—"],
+                            [qsTr("Governor"), root.hello.cpu_governor || "—"],
+                            [qsTr("Energy preference"), root.hello.cpu_epp || "—"],
+                            [qsTr("Kernel"), root.hello.kernel || "—"]
+                        ]
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.columnSpan: 2
+                            spacing: 16
+                            Text { text: modelData[0]; color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 140 }
+                            Text { text: modelData[1]; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                        }
+                    }
+                }
             }
         }
 
@@ -84,15 +193,20 @@ Flickable {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 title: qsTr("Utilization")
-                note: qsTr("total, with system time as the line")
+                note: qsTr("with kernel time and temperature")
                 value: F.pct(root.cpu.util)
                 valueColor: S.cpu
                 Graph {
                     anchors.fill: parent
                     values: root.host ? root.host.cpuHistory : []
-                    values2: root.hist.cpuSystem || []
+                    values2: root.hist.cpuKernel || []
+                    values3: root.hist.cpuTemp || []
+                    maximum3: 110
                     color: S.cpu
-                    color2: S.warn
+                    color2: S.kernel
+                    color3: S.temperature
+                    frameColor: S.frame
+                    offset: root.host ? root.host.sampleCount : 0
                 }
             }
             Panel {
@@ -106,6 +220,8 @@ Flickable {
                     values: root.hist.coresPower || []
                     maximum: 140
                     color: S.gpu
+                    frameColor: S.frame
+                    offset: root.host ? root.host.sampleCount : 0
                 }
             }
             Panel {
@@ -119,7 +235,9 @@ Flickable {
                     anchors.fill: parent
                     values: root.hist.cpuTemp || []
                     maximum: 105
-                    color: S.bad
+                    color: S.temperature
+                    frameColor: S.frame
+                    offset: root.host ? root.host.sampleCount : 0
                 }
             }
         }
@@ -163,6 +281,8 @@ Flickable {
                             core: modelData
                             cpu: root.cpu
                             threadHistory: root.host ? root.host.threadHistory : []
+                            kernelHistory: root.host ? root.host.threadKernelHistory : []
+                            offset: root.host ? root.host.sampleCount : 0
                         }
                     }
                 }

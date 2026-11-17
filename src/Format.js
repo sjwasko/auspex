@@ -43,3 +43,11 @@ function duration(s) {
     if (h > 0) return h + "h " + two(m) + "m"
     return m + "m " + two(sec) + "s"
 }
+
+// TMOG's up-time style: d:hh:mm:ss.
+function clock(s) {
+    if (missing(s)) return "—"
+    s = Math.floor(s)
+    function two(n) { return n < 10 ? "0" + n : "" + n }
+    return Math.floor(s / 86400) + ":" + two(Math.floor(s % 86400 / 3600)) + ":" + two(Math.floor(s % 3600 / 60)) + ":" + two(s % 60)
+}

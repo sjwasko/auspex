@@ -168,10 +168,17 @@ void HostConnection::handleLine(const QByteArray &line) {
     series("dramWrite", gpu.value("dram_write_mbs"));
 
     const QVariantList threads = cpu.value("threads").toList();
+    const QVariantList kernel = cpu.value("threads_kernel").toList();
     while (m_threads.size() < threads.size())
         m_threads.append(QList<double>());
+    while (m_threadsKernel.size() < kernel.size())
+        m_threadsKernel.append(QList<double>());
     for (int i = 0; i < threads.size(); ++i)
         push(m_threads[i], threads.at(i).toDouble());
+    for (int i = 0; i < kernel.size(); ++i)
+        push(m_threadsKernel[i], kernel.at(i).isNull() ? qQNaN() : kernel.at(i).toDouble());
+    series("cpuKernel", split.isEmpty() ? QVariant() : QVariant(split.value("system").toDouble() + split.value("irq").toDouble()));
+    ++m_sampleCount;
 
     m_throttles.append(object.value("throttling").toList());
     while (m_throttles.size() > HistoryLength)
@@ -221,6 +228,13 @@ QVariantMap HostConnection::histories() const {
 QVariantList HostConnection::threadHistory() const {
     QVariantList list;
     for (const auto &thread : m_threads)
+        list.append(QVariant(toList(thread)));
+    return list;
+}
+
+QVariantList HostConnection::threadKernelHistory() const {
+    QVariantList list;
+    for (const auto &thread : m_threadsKernel)
         list.append(QVariant(toList(thread)));
     return list;
 }

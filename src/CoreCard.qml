@@ -11,6 +11,8 @@ Rectangle {
     property var core          // {id, threads: [a, b], ccd}
     property var cpu           // sample.cpu
     property var threadHistory // host.threadHistory
+    property var kernelHistory // host.threadKernelHistory
+    property int offset: 0
 
     readonly property var mhz: cpu.core_mhz ? cpu.core_mhz[core.id] : (cpu.thread_mhz ? cpu.thread_mhz[core.threads[0]] : null)
     readonly property var watts: cpu.core_w ? cpu.core_w[core.id] : null
@@ -46,9 +48,13 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     capacity: 60
-                    showGrid: false
+                    gridColumns: 6
+                    offset: card.offset
+                    frameColor: S.frame
                     values: card.threadHistory && card.threadHistory[modelData] ? card.threadHistory[modelData] : []
-                    color: S.heat(util)
+                    values2: card.kernelHistory && card.kernelHistory[modelData] ? card.kernelHistory[modelData] : []
+                    color: S.cpu
+                    color2: S.kernel
                 }
                 Text {
                     text: F.pct(util)

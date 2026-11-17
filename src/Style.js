@@ -29,3 +29,19 @@ function heat(v) {
     if (v < 85) return warn
     return bad
 }
+
+// TMOG's LED meters run green through amber to red along their length.
+// t is the segment's position (0..1); unlit segments keep a faint tint.
+function led(t, lit) {
+    var stops = [[0, [0.18, 0.80, 0.44]], [0.6, [0.96, 0.77, 0.26]], [1, [0.94, 0.33, 0.33]]]
+    var a = stops[0], b = stops[1]
+    if (t > stops[1][0]) { a = stops[1]; b = stops[2] }
+    var f = (t - a[0]) / (b[0] - a[0])
+    var c = [0, 1, 2].map(function (i) { return a[1][i] + (b[1][i] - a[1][i]) * f })
+    return lit ? Qt.rgba(c[0], c[1], c[2], 1) : Qt.rgba(c[0], c[1], c[2], 0.15)
+}
+
+var kernel = "#ef5d5d"
+var temperature = "#f5a524"
+var frame = Qt.rgba(86 / 255, 182 / 255, 247 / 255, 0.42)
+var graphBack = "#11151a"

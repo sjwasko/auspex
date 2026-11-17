@@ -232,6 +232,12 @@ class Agent:
             "gpu_name": gpu_name,
             "gpu_max_mhz": max_sclk(self.gpu) if self.gpu else None,
             "cores": physical_cores(self.groups),
+            "cpu_min_mhz": (read_int("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq") or 0) // 1000 or None,
+            "cpu_driver": read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver"),
+            "cpu_governor": read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+            "cpu_epp": read("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
+            "l3": read("/sys/devices/system/cpu/cpu0/cache/index3/size"),
+            "virtualization": "svm" in (read("/proc/cpuinfo") or "") or "vmx" in (read("/proc/cpuinfo") or ""),
             "dpm": {name: dpm_levels(self.gpu, name) for name in ("sclk", "mclk", "fclk", "socclk")} if self.gpu else {},
             "npu": bool(self.npu),
             "interval": INTERVAL,
@@ -244,7 +250,7 @@ class Agent:
 
     # -- CPU
     def cpu(self, dt, metrics=None):
-        threads, total, split = [], None, None
+        threads, kernel, total, split = [], [], None, None
         for line in (read("/proc/stat") or "").splitlines():
             if not line.startswith("cpu"):
                 break
@@ -257,6 +263,11 @@ class Agent:
             util = None
             if d_busy is not None and d_busy + d_idle > 0:
                 util = round(100.0 * d_busy / (d_busy + d_idle), 1)
+            # Kernel time (system, irq, softirq): TMOG's red line.
+            d_sys = self.delta(("cpu", name, "sys"), fields[2] + fields[5] + fields[6])
+            sys_share = None
+            if d_sys is not None and d_busy is not None and d_busy + d_idle > 0:
+                sys_share = round(100.0 * d_sys / (d_busy + d_idle), 1)
             if name == "cpu":
                 total = util
                 # user+nice, system, iowait, irq+softirq as shares of all time.
@@ -268,6 +279,7 @@ class Agent:
                     split = {k: round(100.0 * v / span, 1) for k, v in deltas.items()}
             else:
                 threads.append(util)
+                kernel.append(sys_share)
         freqs = [read_int("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq" % i) for i in range(len(threads))]
         ccd_mhz = []
         for group in self.groups:
@@ -292,6 +304,7 @@ class Agent:
             core_active = [valid(v) for v in list(metrics.average_core_c0_activity)[:n]]
         return {
             "split": split,
+            "threads_kernel": kernel,
             "thread_mhz": [round(f / 1000) if f else None for f in freqs],
             "ctxt_s": rates.get("ctxt"),
             "intr_s": rates.get("intr"),

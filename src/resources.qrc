@@ -10,6 +10,8 @@
         <file alias="SmallPanels.qml">SmallPanels.qml</file>
         <file alias="ProcessTable.qml">ProcessTable.qml</file>
         <file alias="CoreCard.qml">CoreCard.qml</file>
+        <file alias="LedBar.qml">LedBar.qml</file>
+        <file alias="ThreadGraph.qml">ThreadGraph.qml</file>
         <file alias="CpuDetails.qml">CpuDetails.qml</file>
         <file alias="GpuDetails.qml">GpuDetails.qml</file>
         <file alias="Style.js">Style.js</file>

@@ -31,6 +31,9 @@ class HostConnection : public QObject {
     Q_PROPERTY(QVariantMap histories READ histories NOTIFY sampleChanged)
     Q_PROPERTY(QVariantList threadHistory READ threadHistory NOTIFY sampleChanged)
     Q_PROPERTY(QVariantList throttleHistory READ throttleHistory NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList threadKernelHistory READ threadKernelHistory NOTIFY sampleChanged)
+    // Counts every sample received, so graph gridlines can scroll with time.
+    Q_PROPERTY(int sampleCount READ sampleCount NOTIFY sampleChanged)
 
 public:
     static constexpr int HistoryLength = 120;
@@ -54,6 +57,8 @@ public:
     QVariantMap histories() const;
     QVariantList threadHistory() const;
     QVariantList throttleHistory() const;
+    QVariantList threadKernelHistory() const;
+    int sampleCount() const { return m_sampleCount; }
 
     // The program and arguments that start the agent for a host.
     static QStringList command(const QString &host, QString *program);
@@ -97,6 +102,7 @@ private:
     qint64 m_lastUpdate = 0;
     QList<double> m_cpu, m_gpu, m_gpuMemory, m_power, m_npu;
     QHash<QString, QList<double>> m_series;
-    QList<QList<double>> m_threads;
+    QList<QList<double>> m_threads, m_threadsKernel;
+    int m_sampleCount = 0;
     QList<QVariant> m_throttles;
 };
