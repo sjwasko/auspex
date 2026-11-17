@@ -49,6 +49,25 @@ Flickable {
         return counts
     }
 
+    readonly property real peakGbs: info.mem_peak_gbs || 0
+    // "gfx 12% · compute 40%" from a process's engine shares, or for a ROCm
+    // job (which fdinfo can't time) its queues.
+    function engineText(p) {
+        var parts = []
+        var busy = p.engine_busy || {}
+        for (var k in busy) parts.push(qsTr("%1 %2").arg(k).arg(F.pct(busy[k])))
+        if (p.kfd) parts.push(qsTr("ROCm · %n queue(s)", "", p.kfd.queues))
+        if (p.kfd && p.kfd.evicted_pct) parts.push(qsTr("evicted %1").arg(F.pct(p.kfd.evicted_pct)))
+        return parts.length ? parts.join(" · ") : "—"
+    }
+    function heldText() {
+        var held = gpu.held_pct
+        if (!held) return "—"
+        var parts = []
+        for (var k in held) if (held[k] > 0) parts.push(qsTr("%1 %2").arg(qsTranslate("Held", k)).arg(F.pct(held[k])))
+        return parts.length ? parts.join(" · ") : qsTr("none")
+    }
+
     function clockLevels(row) {
         if (row.asleep) return row.max ? qsTr("asleep · max %1").arg(F.mhz(row.max)) : qsTr("asleep")
         if (row.levels && row.levels.length) return row.levels.join(" · ")
@@ -70,12 +89,14 @@ Flickable {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 70
+            // Grows a line when the stats wrap, rather than hiding them.
+            Layout.preferredHeight: Math.max(70, statFlow.implicitHeight + 28)
             color: S.panel
             border.color: S.border
             radius: theme.radius
             Flow {
-                anchors { fill: parent; margins: 14 }
+                id: statFlow
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
                 spacing: 34
                 Stat { label: qsTr("Busy"); value: F.pct(root.gpu.busy); color: S.gpu }
                 Stat { label: qsTr("Shader clock"); value: F.mhz(root.gpu.mhz) }
@@ -102,7 +123,7 @@ Flickable {
                 // Engine time from our own processes' fdinfo; the
                 // system-wide counters (the i915 PMU) need root.
                 Repeater {
-                    model: root.intel ? (root.gpu.engines || []) : []
+                    model: root.intel || root.amd ? (root.gpu.engines || []) : []
                     delegate: Stat {
                         required property var modelData
                         label: qsTr("%1 (yours)").arg(modelData.name)
@@ -139,6 +160,20 @@ Flickable {
                 }
                 Stat { visible: root.nvidia; label: qsTr("Memory controller"); value: F.pct(root.gpu.mem_busy) }
                 Stat {
+                    visible: root.nvidia && root.gpu.enc_sessions !== undefined
+                    label: qsTr("Encoder sessions")
+                    value: root.gpu.enc_sessions ? qsTr("%1 · %2 fps · %3 ms").arg(root.gpu.enc_sessions).arg(F.num(root.gpu.enc_fps)).arg(F.num((root.gpu.enc_latency_us || 0) / 1000, 1))
+                                                 : qsTr("none")
+                }
+                // NVML's violation counters: the share of time the clock was
+                // held below what was asked for, by cause.
+                Stat { visible: root.nvidia; label: qsTr("Clock held back"); value: root.heldText(); color: root.heldText() !== qsTr("none") && root.heldText() !== "—" ? S.warn : S.text }
+                Stat {
+                    visible: root.nvidia && root.gpu.energy_j !== null && root.gpu.energy_j !== undefined
+                    label: qsTr("Energy since driver load")
+                    value: qsTr("%1 kWh").arg(F.num((root.gpu.energy_j || 0) / 3.6e6, 2))
+                }
+                Stat {
                     visible: root.nvidia
                     label: qsTr("PCIe ↓ · ↑")
                     value: qsTr("%1 · %2").arg(F.rate(root.gpu.pcie_rx_bps)).arg(F.rate(root.gpu.pcie_tx_bps))
@@ -147,7 +182,15 @@ Flickable {
                     visible: root.amd
                     label: qsTr("Memory traffic")
                     value: root.gpu.dram_read_mbs === undefined || root.gpu.dram_read_mbs === null ? "—"
-                         : qsTr("%1 GB/s").arg(F.num((root.gpu.dram_read_mbs + root.gpu.dram_write_mbs) / 1000, 1))
+                         : root.gpu.dram_pct !== undefined && root.gpu.dram_pct !== null
+                           ? qsTr("%1 GB/s · %2 of peak").arg(F.num((root.gpu.dram_read_mbs + root.gpu.dram_write_mbs) / 1000, 1)).arg(F.pct(root.gpu.dram_pct))
+                           : qsTr("%1 GB/s").arg(F.num((root.gpu.dram_read_mbs + root.gpu.dram_write_mbs) / 1000, 1))
+                    color: (root.gpu.dram_pct || 0) > 80 ? S.warn : S.text
+                }
+                Stat {
+                    visible: root.amd && root.gpu.uclk_mhz !== undefined
+                    label: qsTr("Memory · fabric clock")
+                    value: qsTr("%1 · %2").arg(F.mhz(root.gpu.uclk_mhz)).arg(F.mhz(root.gpu.fclk_mhz))
                 }
             }
         }
@@ -250,9 +293,11 @@ Flickable {
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
                 title: root.nvidia ? qsTr("Memory") : qsTr("Memory traffic")
-                note: root.nvidia ? qsTr("controller load, with VRAM used as the line") : qsTr("reads, with writes as the line")
+                note: root.nvidia ? qsTr("controller load, with VRAM used as the line")
+                    : root.peakGbs ? qsTr("reads, with writes as the line; peak %1 GB/s").arg(root.peakGbs) : qsTr("reads, with writes as the line")
                 value: root.nvidia ? F.pct(root.gpu.mem_busy)
                      : root.gpu.dram_read_mbs === undefined || root.gpu.dram_read_mbs === null ? "—"
+                     : root.gpu.dram_pct !== undefined && root.gpu.dram_pct !== null ? F.pct(root.gpu.dram_pct)
                      : qsTr("R %1  W %2 GB/s").arg(F.num(root.gpu.dram_read_mbs / 1000, 1)).arg(F.num(root.gpu.dram_write_mbs / 1000, 1))
                 Graph {
                     anchors.fill: parent
@@ -270,8 +315,9 @@ Flickable {
                     visible: !root.nvidia
                     values: root.hist.dramRead || []
                     values2: root.hist.dramWrite || []
-                    // Scaled to the busiest moment, with room above it.
-                    maximum: Math.max(1000, Math.max.apply(null, (root.hist.dramRead || [0]).concat(root.hist.dramWrite || [0]).filter(function (v) { return !isNaN(v) })) * 1.2)
+                    // Against the memory's peak when it's known; otherwise
+                    // scaled to the busiest moment, with room above it.
+                    maximum: root.peakGbs ? root.peakGbs * 1000 : Math.max(1000, Math.max.apply(null, (root.hist.dramRead || [0]).concat(root.hist.dramWrite || [0]).filter(function (v) { return !isNaN(v) })) * 1.2)
                     color: S.cpu
                     color2: S.warn
                     frameColor: S.frame
@@ -425,7 +471,8 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 64 + Math.max(1, root.gpuProcs.length) * 26
             title: qsTr("GPU by process")
-            note: root.nvidia ? qsTr("every process on the card") : root.tegra ? qsTr("needs root on a Jetson") : qsTr("your own processes; others need root to read")
+            note: root.nvidia ? qsTr("every process on the card") : root.tegra ? qsTr("needs root on a Jetson")
+                : root.amd ? qsTr("your processes, plus every user's ROCm jobs; ~ marks an estimate") : qsTr("your own processes; others need root to read")
             value: root.tegra || root.intel ? "" : root.unified ? qsTr("%1 GTT · %2 VRAM").arg(F.bytes(root.mem.gtt_used)).arg(F.bytes(root.mem.vram_used))
                                 : qsTr("%1 of %2 VRAM").arg(F.bytes(root.mem.vram_used)).arg(F.bytes(root.mem.vram_total, 0))
             valueColor: S.gpu
@@ -439,8 +486,8 @@ Flickable {
                     spacing: 8
                     Repeater {
                         model: root.splitColumns
-                               ? [[qsTr("PID"), 80, "l"], [qsTr("Name"), -1, "l"], [qsTr("GTT"), 110, "r"], [qsTr("VRAM"), 110, "r"], [qsTr("Total"), 110, "r"], [qsTr("CPU"), 70, "r"]]
-                               : [[qsTr("PID"), 80, "l"], [qsTr("Name"), -1, "l"], [qsTr("GPU"), 70, "r"], [root.intel ? qsTr("Memory") : qsTr("VRAM"), 110, "r"], [qsTr("CPU"), 70, "r"]]
+                               ? [[qsTr("PID"), 80, "l"], [qsTr("Name"), -1, "l"], [qsTr("GPU"), 70, "r"], [qsTr("Engines"), 220, "l"], [qsTr("GTT"), 100, "r"], [qsTr("VRAM"), 100, "r"], [qsTr("Total"), 100, "r"], [qsTr("CPU"), 70, "r"]]
+                               : [[qsTr("PID"), 80, "l"], [qsTr("Name"), -1, "l"], [qsTr("GPU"), 70, "r"], [qsTr("Engines"), 220, "l"], [root.intel ? qsTr("Memory") : qsTr("VRAM"), 110, "r"], [qsTr("CPU"), 70, "r"]]
                         delegate: Text {
                             required property var modelData
                             text: modelData[0]
@@ -470,10 +517,11 @@ Flickable {
                         spacing: 8
                         Text { text: "" + modelData.pid; color: S.text; font.pixelSize: 12; Layout.preferredWidth: 80 }
                         Text { text: modelData.name; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
-                        Text { visible: root.splitColumns; text: F.bytes(modelData.gpu_gtt); color: S.gpu; font.pixelSize: 12; Layout.preferredWidth: 110; horizontalAlignment: Text.AlignRight }
-                        Text { visible: !root.splitColumns; text: F.pct(modelData.gpu); color: modelData.gpu > 0 ? S.gpu : S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
-                        Text { text: F.bytes(root.intel ? modelData.gpu_mem : modelData.gpu_vram); color: S.vram; font.pixelSize: 12; Layout.preferredWidth: 110; horizontalAlignment: Text.AlignRight }
-                        Text { visible: root.splitColumns; text: F.bytes(modelData.gpu_mem); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 110; horizontalAlignment: Text.AlignRight }
+                        Text { text: (modelData.gpu_estimated ? "~" : "") + F.pct(modelData.gpu); color: modelData.gpu > 0 ? S.gpu : S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
+                        Text { text: root.engineText(modelData); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 220; elide: Text.ElideRight }
+                        Text { visible: root.splitColumns; text: F.bytes(modelData.kfd && !modelData.gpu_gtt ? modelData.kfd.mem : modelData.gpu_gtt); color: S.gpu; font.pixelSize: 12; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
+                        Text { text: F.bytes(root.intel ? modelData.gpu_mem : modelData.gpu_vram); color: S.vram; font.pixelSize: 12; Layout.preferredWidth: root.splitColumns ? 100 : 110; horizontalAlignment: Text.AlignRight }
+                        Text { visible: root.splitColumns; text: F.bytes(modelData.gpu_mem); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
                         Text { text: F.pct(modelData.cpu, 1); color: S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
                     }
                 }

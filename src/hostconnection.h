@@ -77,6 +77,8 @@ signals:
     void pausedChanged();
     void helloChanged();
     void sampleChanged();
+    // Every sample as it arrives, paused or not, for the history store.
+    void sampleReceived(const QVariantMap &sample);
 
 private:
     void setStatus(const QString &status, const QString &error = {});

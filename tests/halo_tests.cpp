@@ -6,8 +6,11 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QtTest>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 
 #include "backend.h"
+#include "historystore.h"
 #include "hostconnection.h"
 
 #include <QJsonDocument>
@@ -210,6 +213,97 @@ private slots:
         QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
         QCOMPARE(Translator::pluralCategory("ar", 11), QString("many"));
         QCOMPARE(Translator::pluralCategory("ja", 1), QString("other"));
+    }
+
+    void historyRecordsRollsUpAndQueries()
+    {
+        QTemporaryDir dir;
+        const qint64 now = QDateTime::currentSecsSinceEpoch() / 600 * 600;
+        const QVariantMap hello{{"gpu", QVariantMap{{"vendor", "amd"}, {"name", "Radeon 8060S"}, {"unified", true}}}};
+        {
+            HistoryStore store(dir.path());
+            QVERIFY(store.isOpen());
+            QVERIFY(store.recording());
+            // A second halo can read but not write while the first records.
+            HistoryStore other(dir.path());
+            QVERIFY(!other.recording());
+            // Twenty minutes of samples, busy 0..99 and 150 W throughout.
+            for (qint64 t = now - 1200; t < now; ++t) {
+                const QVariantMap sample{
+                    {"gpu", QVariantMap{{"busy", double(t % 100)}, {"power_w", 150.0}, {"temp_c", 60.0}, {"dram_pct", 20.0}}},
+                    {"memory", QVariantMap{{"gtt_used", 2.0 * 1073741824}, {"vram_used", 0}}},
+                    {"cpu", QVariantMap{{"util", 10.0}}},
+                    {"throttling", QVariantList{}},
+                    {"processes", QVariantList{QVariantMap{{"name", "llama-server"}, {"gpu", 90.0}, {"gpu_mem", 1e9}}}}};
+                store.record("box", hello, sample, t);
+            }
+            store.flush(now);
+            const QVariantList gpus = store.gpus();
+            QCOMPARE(gpus.size(), 1);
+            const int id = store.gpuFor("box");
+            QVERIFY(id >= 0);
+
+            const QVariantMap s = store.summary(id, now - 1200, now);
+            QCOMPARE(s.value("seconds").toInt(), 1200);
+            QCOMPARE(s.value("busy_max").toDouble(), 99.0);
+            QCOMPARE(s.value("energy_j").toDouble(), 150.0 * 1200);
+            QCOMPARE(s.value("throttled_s").toDouble(), 0.0);
+            QCOMPARE(s.value("top").toList().value(0).toMap().value("name").toString(), QString("llama-server"));
+
+            const QVariantMap q = store.query(id, now - 1200, now, 120);
+            QCOMPARE(q.value("tier").toString(), QString("s1"));
+            QCOMPARE(q.value("step").toInt(), 10);
+            const QVariantList busy = q.value("series").toMap().value("busy").toList();
+            QCOMPARE(busy.size(), q.value("count").toInt());
+            QVERIFY(!qIsNaN(busy.at(0).toDouble()));
+            QCOMPARE(q.value("series").toMap().value("mem_gib").toList().at(0).toDouble(), 2.0);
+            QCOMPARE(q.value("top").toList().at(0).toString(), QString("llama-server"));
+
+            // Minutes and ten-minute spans were rolled up with their peaks.
+            const QByteArray csv = store.csv(id, now - 1200, now);
+            QCOMPARE(csv.count('\n'), 1201);
+            QVERIFY(csv.startsWith("time,busy,"));
+        }
+        // Rolled-up tables answer for ranges past a day ago.
+        int step = 0;
+        QCOMPARE(HistoryStore::tierFor(now - 3 * 86400, now, now, &step), QString("m1"));
+        QCOMPARE(step, 60);
+        QCOMPARE(HistoryStore::tierFor(now - 200 * 86400, now, now, &step), QString("m10"));
+        QCOMPARE(step, 600);
+    }
+
+    void historyRollupAveragesMinutes()
+    {
+        QTemporaryDir dir;
+        const qint64 now = QDateTime::currentSecsSinceEpoch() / 600 * 600;
+        const QVariantMap hello{{"gpu", QVariantMap{{"vendor", "nvidia"}, {"name", "T400"}}}};
+        HistoryStore store(dir.path());
+        for (qint64 t = now - 600; t < now; ++t)
+            store.record("card", hello, {{"gpu", QVariantMap{{"busy", t % 60 < 30 ? 100.0 : 0.0}, {"power_w", 30.0}}},
+                                         {"throttling", QVariantList{t % 60 < 6 ? "Power" : QVariant()}.mid(t % 60 < 6 ? 0 : 1)}}, t);
+        store.flush(now);
+        // Read the minute table straight, as the 30-day view would.
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "check");
+        db.setDatabaseName(store.path());
+        QVERIFY(db.open());
+        {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("SELECT count(*), avg(busy), max(busy_max), sum(n), sum(throttled * n) FROM m1"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 10);
+            QCOMPARE(q.value(1).toDouble(), 50.0);
+            QCOMPARE(q.value(2).toDouble(), 100.0);
+            QCOMPARE(q.value(3).toInt(), 600);
+            QCOMPARE(q.value(4).toDouble(), 60.0);
+            QVERIFY(q.exec("SELECT count(*), sum(n), busy FROM m10"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 1);
+            QCOMPARE(q.value(1).toInt(), 600);
+            QCOMPARE(q.value(2).toDouble(), 50.0);
+        }
+        db.close();
+        db = QSqlDatabase();
+        QSqlDatabase::removeDatabase("check");
     }
 
 private:

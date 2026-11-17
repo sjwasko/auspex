@@ -1,6 +1,9 @@
 #include "backend.h"
 
+#include "historystore.h"
 #include "hostconnection.h"
+
+#include <QDateTime>
 
 #include <QDir>
 #include <QFile>
@@ -26,6 +29,21 @@ QStringList Backend::hostNames() const {
     for (QObject *host : m_hosts)
         names.append(static_cast<HostConnection *>(host)->name());
     return names;
+}
+
+void Backend::setHistory(HistoryStore *store) {
+    m_history = store;
+    for (QObject *host : m_hosts)
+        watch(static_cast<HostConnection *>(host));
+}
+
+void Backend::watch(HostConnection *host) {
+    if (!m_history)
+        return;
+    connect(host, &HostConnection::sampleReceived, m_history, [this, host](const QVariantMap &sample) {
+        // The viewer's clock, not the agent's: hosts can disagree.
+        m_history->record(host->name(), host->hello(), sample, QDateTime::currentSecsSinceEpoch());
+    });
 }
 
 void Backend::startAll() {
@@ -54,6 +72,7 @@ QString Backend::addHost(const QString &raw) {
     }
     auto *host = new HostConnection(name, this);
     m_hosts.append(host);
+    watch(host);
     emit hostsChanged();
     setCurrentIndex(m_hosts.size() - 1);
     if (m_started)

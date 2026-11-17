@@ -1,7 +1,12 @@
 // halo — watch CPU, GPU, NPU, memory, disk and network on another machine,
 // built for AMD APUs where the CPU and GPU share one pool of memory.
 
+#include <QDateTime>
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -15,9 +20,75 @@
 
 #include "backend.h"
 #include "graphitem.h"
+#include "historystore.h"
 #include "hostconnection.h"
 #include "theme.h"
 #include "translator.h"
+
+static QString historyDir() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/halo";
+}
+
+// "90m", "24h", "7d" or a bare number of seconds.
+static qint64 parseSpan(const QString &text) {
+    static const QHash<QChar, qint64> units = {{'s', 1}, {'m', 60}, {'h', 3600}, {'d', 86400}, {'w', 604800}};
+    if (text.isEmpty())
+        return -1;
+    const qint64 unit = units.value(text.back(), 0);
+    bool ok = false;
+    const qint64 n = (unit ? text.chopped(1) : text).toLongLong(&ok);
+    return ok && n > 0 ? n * (unit ? unit : 1) : -1;
+}
+
+static QString option(const QStringList &arguments, const QString &name, const QString &fallback = {}) {
+    const int i = arguments.indexOf(name);
+    return i >= 0 && i + 1 < arguments.size() ? arguments.at(i + 1) : fallback;
+}
+
+// halo history [--json]: the GPUs with history and how far back it goes.
+// halo export HOST [--since 24h] [--json]: CSV of one GPU, or a summary.
+static int runHistory(const QStringList &arguments) {
+    QTextStream out(stdout), err(stderr);
+    HistoryStore store(historyDir());
+    if (!store.isOpen()) {
+        err << store.error() << "\n";
+        return 1;
+    }
+    const bool json = arguments.contains("--json");
+    const QVariantList gpus = store.gpus();
+    if (arguments.value(1) == "history") {
+        if (json) {
+            out << QJsonDocument(QJsonArray::fromVariantList(gpus)).toJson(QJsonDocument::Compact) << "\n";
+            return 0;
+        }
+        if (gpus.isEmpty())
+            out << "No history yet. It is recorded while halo or `halo record` runs.\n";
+        for (const QVariant &g : gpus) {
+            const QVariantMap m = g.toMap();
+            out << m.value("host").toString() << "\t" << m.value("name").toString() << "\tsince "
+                << QDateTime::fromSecsSinceEpoch(m.value("first").toLongLong()).toString("yyyy-MM-dd HH:mm") << "\n";
+        }
+        return 0;
+    }
+    const QString host = arguments.value(2);
+    const int gpu = host.startsWith('-') ? -1 : store.gpuFor(host);
+    if (gpu < 0) {
+        err << "No history for " << (host.isEmpty() ? QString("that host") : host) << ". Try: halo history\n";
+        return 1;
+    }
+    const qint64 span = parseSpan(option(arguments, "--since", "24h"));
+    if (span < 0) {
+        err << "--since takes a span like 90m, 24h or 7d.\n";
+        return 1;
+    }
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (json) {
+        out << QJsonDocument(QJsonObject::fromVariantMap(store.summary(gpu, now - span, now))).toJson(QJsonDocument::Compact) << "\n";
+        return 0;
+    }
+    out << QString::fromUtf8(store.csv(gpu, now - span, now));
+    return 0;
+}
 
 static int runCommand(const QStringList &arguments) {
     QTextStream out(stdout), err(stderr);
@@ -33,6 +104,9 @@ static int runCommand(const QStringList &arguments) {
     }
     out << "Usage: halo [host ...]      watch hosts (default: ~/.config/halo/hosts, else localhost)\n"
            "       halo agent           print the agent script\n"
+           "       halo record [host ...]  record history without a window (for a user service)\n"
+           "       halo history [--json]   list the GPUs with history\n"
+           "       halo export HOST [--since 24h] [--json]  history as CSV, or a JSON summary\n"
            "       halo --version\n";
     return command == "--help" || command == "-h" || command == "help" ? 0 : 1;
 }
@@ -46,6 +120,30 @@ int main(int argc, char *argv[]) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         QGuiApplication app(argc, argv);
         return runCommand(raw);
+    }
+    if (first == "history" || first == "export") {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        QGuiApplication app(argc, argv);
+        return runHistory(raw);
+    }
+    if (first == "record") {
+        // The window's hosts and history, with no window: samples keep
+        // landing in the history file while halo itself is closed.
+        QCoreApplication app(argc, argv);
+        app.setApplicationName("halo");
+        const QString hostsFile = QDir::homePath() + "/.config/halo/hosts";
+        const QStringList rest = raw.mid(2);
+        Backend backend(Backend::loadHosts(rest, hostsFile));
+        HistoryStore store(historyDir());
+        if (!store.isOpen()) {
+            QTextStream(stderr) << store.error() << "\n";
+            return 1;
+        }
+        backend.setHistory(&store);
+        backend.startAll();
+        QTextStream(stdout) << "Recording " << backend.hostNames().join(", ") << " to " << store.path()
+                            << (store.recording() ? "" : " (waiting: another halo is recording)") << "\n";
+        return app.exec();
     }
 
     QGuiApplication app(argc, argv);
@@ -71,12 +169,16 @@ int main(int argc, char *argv[]) {
     const QString hostsFile = QDir::homePath() + "/.config/halo/hosts";
     const bool fromFile = Backend::hostArguments(raw.mid(1)).isEmpty();
     Backend backend(Backend::loadHosts(raw.mid(1), hostsFile), fromFile ? hostsFile : QString());
+    // HALO_HISTORY_DIR points screenshots and tests at a scratch history.
+    HistoryStore history(qEnvironmentVariable("HALO_HISTORY_DIR", historyDir()));
+    backend.setHistory(&history);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("history", &history);
     // HALO_SCREENSHOT=file.png renders the window after a few samples and
     // quits; used for the README and for checking layout offscreen.
     engine.rootContext()->setContextProperty("screenshotPath", qEnvironmentVariable("HALO_SCREENSHOT"));

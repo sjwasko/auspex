@@ -1,0 +1,11 @@
+[Unit]
+Description=Record GPU history for halo while its window is closed
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/halo record
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

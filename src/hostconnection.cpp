@@ -166,6 +166,7 @@ void HostConnection::handleLine(const QByteArray &line) {
     series("media", gpu.value("media"));
     series("dramRead", gpu.value("dram_read_mbs"));
     series("dramWrite", gpu.value("dram_write_mbs"));
+    series("dramPct", gpu.value("dram_pct"));
     series("memBusy", gpu.value("mem_busy"));
     series("enc", gpu.value("enc"));
     series("dec", gpu.value("dec"));
@@ -190,6 +191,7 @@ void HostConnection::handleLine(const QByteArray &line) {
     if (!m_paused)
         m_sample = object;
     emit sampleChanged();
+    emit sampleReceived(object);
 }
 
 void HostConnection::processEnded() {

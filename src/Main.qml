@@ -27,7 +27,8 @@ ApplicationWindow {
     readonly property var pages: [
         { id: "overview", label: qsTr("Overview"), key: "O" },
         { id: "cpu", label: qsTr("CPU"), key: "C" },
-        { id: "gpu", label: qsTr("GPU"), key: "G" }
+        { id: "gpu", label: qsTr("GPU"), key: "G" },
+        { id: "history", label: qsTr("History"), key: "H" }
     ]
 
     property real now: Date.now()
@@ -44,6 +45,14 @@ ApplicationWindow {
     Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "overview" }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "cpu" }
     Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "gpu" }
+    Shortcut { sequence: "H"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "history" }
+    // On the history page: range, zoom, pan and export.
+    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.setRange(historyView.rangeIndex - 1) }
+    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.setRange(historyView.rangeIndex + 1) }
+    Shortcut { sequence: "Backspace"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.zoomOut() }
+    Shortcut { sequence: "Left"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.pan(-1) }
+    Shortcut { sequence: "Right"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.pan(1) }
+    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.exportCsv() }
     Shortcut {
         sequence: "Tab"; context: Qt.ApplicationShortcut
         enabled: !addDialog.visible
@@ -283,7 +292,7 @@ ApplicationWindow {
                     spacing: 14
                     ColumnLayout {
                         spacing: 1
-                        Text { text: win.page === "cpu" ? qsTr("CPU") : win.page === "gpu" ? qsTr("GPU") : qsTr("Overview"); color: S.text; font.pixelSize: 22; font.weight: Font.DemiBold }
+                        Text { text: win.page === "cpu" ? qsTr("CPU") : win.page === "gpu" ? qsTr("GPU") : win.page === "history" ? qsTr("History") : qsTr("Overview"); color: S.text; font.pixelSize: 22; font.weight: Font.DemiBold }
                         Text {
                             text: win.host && win.host.hello.cpu_model
                                   ? [win.host.hello.host, win.host.hello.cpu_model, win.host.hello.npu ? qsTr("NPU") : ""].filter(function (s) { return s }).join("  ·  ")
@@ -393,9 +402,18 @@ ApplicationWindow {
                     Layout.fillHeight: true
                 }
 
+                // History is on disk, so it shows whether or not the host is up.
+                HistoryView {
+                    id: historyView
+                    visible: win.page === "history"
+                    host: win.host
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+
                 // Shown until the first sample arrives, and after a failure.
                 Item {
-                    visible: !win.hasData
+                    visible: !win.hasData && win.page !== "history"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     ColumnLayout {
@@ -566,7 +584,11 @@ ApplicationWindow {
                     Text { text: qsTr("Keyboard shortcuts"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold; Layout.bottomMargin: 6 }
                     Repeater {
                         model: [
-                            ["O C G", qsTr("Overview, CPU or GPU page")],
+                            ["O C G H", qsTr("Overview, CPU, GPU or History page")],
+                            ["[  ]", qsTr("History: shorter or longer range")],
+                            ["Backspace", qsTr("History: zoom out (drag a graph to zoom in)")],
+                            ["←  →", qsTr("History: move the zoomed span")],
+                            ["E", qsTr("History: export the span as CSV")],
                             ["Tab", qsTr("Next page")],
                             ["Esc", qsTr("Back to the overview")],
                             ["Ctrl 1–9", qsTr("Show host 1 to 9")],

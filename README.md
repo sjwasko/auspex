@@ -46,6 +46,10 @@ halo sw-nimo              # watch one host
 halo sw-nimo box2         # several; switch with Ctrl+1–9 or J/K
 halo localhost            # this machine
 halo agent | ssh host python3 -u -    # run the agent by hand
+halo record               # record history with no window (see History)
+halo history              # the GPUs with history, and since when
+halo export sw-nimo --since 7d > nimo.csv   # one GPU's history as CSV
+halo export sw-nimo --since 24h --json      # totals: busy, energy, throttling, top processes
 ```
 
 With no arguments halo reads `~/.config/halo/hosts` (one host per line, `#`
@@ -54,6 +58,35 @@ comments allowed) and falls back to `localhost`. The **+** under the host list
 are saved back to that file. Hosts given on the command line are not saved.
 
 On Omarchy, Hyprland keeps `Super`+number for workspaces, so use `Ctrl`.
+
+## History
+
+halo keeps a year of every GPU it watches in
+`~/.local/share/halo/history.db` (SQLite): each second for the last day, a
+per-minute average (with peaks) for 30 days, and a 10-minute average for 365
+days; older rows roll off. Each row keeps busy, clock, temperature, power,
+graphics power, GPU memory, memory bandwidth, video engines, CPU, throttling,
+and the process doing the most GPU work at that moment. Each GPU takes about
+30 MB once a year has filled in.
+
+The **History** page (`H`) picks any recorded GPU, on any host, over 1 hour to
+365 days. Drag across a graph to zoom in (finer data takes over as the span
+narrows), `Backspace` or a double-click to zoom out, `←`/`→` to move. Hovering
+shows the time and which process was on the GPU. Above the graphs are the
+span's totals: average and peak busy, power, energy, peak temperature, time
+throttled, and what was running. `E` saves the span as CSV in your Downloads
+folder.
+
+History is recorded while halo runs. To keep recording with the window
+closed, run the bundled user service, which watches the hosts in
+`~/.config/halo/hosts`:
+
+```sh
+systemctl --user enable --now halo-record
+```
+
+Only one halo writes at a time; the window reads the service's history while
+the service runs, and takes over when it stops.
 
 | Key     | Action                       |
 |---------|------------------------------|
@@ -85,8 +118,8 @@ renders the whole window, dialogs included, after a few samples and quits; add
 
 | GPU | How halo reads it | Notes |
 |-----|-------------------|-------|
-| AMD (APUs like Strix Halo, and Radeon cards) | sysfs, plus the SMU's `gpu_metrics` table on APUs | Unified-memory view, per-core power, NPU, throttle reasons |
-| NVIDIA (proprietary driver) | NVML (`libnvidia-ml.so.1`) through ctypes | Busy, clocks with maxima, VRAM, encode/decode, fan, P-state, PCIe, throttle reasons, and GPU memory and SM use for every process |
+| AMD (APUs like Strix Halo, and Radeon cards) | sysfs, plus the SMU's `gpu_metrics` table on APUs; KFD for ROCm jobs | Unified-memory view, memory bandwidth as a share of peak, memory and fabric clocks, per-core power, NPU, throttle reasons, engine use per process (graphics, compute, video), and every user's ROCm/HIP jobs with their memory and queues |
+| NVIDIA (proprietary driver) | NVML (`libnvidia-ml.so.1`) through ctypes | Busy, clocks with maxima, VRAM, encode/decode, encoder sessions with FPS and latency, fan, P-state, PCIe, throttle reasons, time the clock was held back by each cause, energy, and GPU memory, SM and encode/decode use for every process |
 | NVIDIA Jetson (JetPack, nvgpu) | sysfs: GPU load, devfreq clocks, INA3221 power rails, thermal zones, fan, cooling devices | Unified memory, power mode, rail power, video/JPEG/VIC engine wake time, thermal and overcurrent throttling |
 | Intel graphics (i915, xe) | sysfs: RC6 sleep residency, actual and requested clocks, throttle reasons; engine time from your own processes' DRM fdinfo | Busy as time awake, clocks, throttle reasons (12th gen and later), per-process GPU % and memory for your processes; CPU package temperature, since the iGPU has no sensor |
 
@@ -102,9 +135,15 @@ needs root.
 
 ## Limits
 
-- Per-process GPU *activity* on AMD needs `drm-engine-*` lines in fdinfo,
-  which amdgpu does not report on every kernel; the column shows "—" without
-  them. NVIDIA reports it through NVML.
+- Per-process GPU *activity* on AMD comes from `drm-engine-*` lines in
+  fdinfo, which only covers your own processes. ROCm/HIP work runs on
+  user-mode queues the kernel never times, so it reads near zero there. halo
+  lists every user's ROCm jobs from `/sys/class/kfd` with their memory and
+  queues; with one job on the GPU it shows the device's busy figure as that
+  job's, marked `~`. Kernels that report `cu_occupancy` (newer than 7.0) give
+  a true per-job figure, which halo uses when it's there.
+- Memory bandwidth's peak is known for Strix Halo, Strix Point, Krackan and
+  Phoenix/Hawk Point; other AMD GPUs show GB/s without a share.
 - One GPU per host: on a machine with an NVIDIA card and Intel graphics,
   only the NVIDIA card is shown.
 - The NPU reports activity only through `gpu_metrics`; with no table it shows

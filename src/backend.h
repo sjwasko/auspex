@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QStringList>
 
+class HistoryStore;
 class HostConnection;
 
 // The list of watched machines and which one the window shows. Hosts added
@@ -26,6 +27,9 @@ public:
     bool saves() const { return !m_configFile.isEmpty(); }
     QStringList hostNames() const;
 
+    // Hands every host's samples, present and future, to the store.
+    void setHistory(HistoryStore *store);
+
     Q_INVOKABLE void startAll();
     // Returns an empty string on success, or why the name was refused.
     Q_INVOKABLE QString addHost(const QString &name);
@@ -43,6 +47,8 @@ signals:
 
 private:
     void save() const;
+    void watch(HostConnection *host);
+    HistoryStore *m_history = nullptr;
 
     QList<QObject *> m_hosts;
     QString m_configFile;

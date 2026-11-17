@@ -106,9 +106,11 @@ Panel {
             visible: !root.nvidia && !root.tegra && !root.intel
             label: qsTr("Memory traffic")
             value: root.gpu.dram_read_mbs === null || root.gpu.dram_read_mbs === undefined ? "—"
-                 : qsTr("R %1  W %2 GB/s").arg(F.num(root.gpu.dram_read_mbs / 1000, 1)).arg(F.num(root.gpu.dram_write_mbs / 1000, 1))
-            // LPDDR5X-8000 on a 256-bit bus peaks near 256 GB/s.
-            fraction: ((root.gpu.dram_read_mbs || 0) + (root.gpu.dram_write_mbs || 0)) / 256000
+                 : root.gpu.dram_pct !== null && root.gpu.dram_pct !== undefined
+                   ? qsTr("%1 GB/s · %2").arg(F.num((root.gpu.dram_read_mbs + root.gpu.dram_write_mbs) / 1000, 1)).arg(F.pct(root.gpu.dram_pct))
+                   : qsTr("R %1  W %2 GB/s").arg(F.num(root.gpu.dram_read_mbs / 1000, 1)).arg(F.num(root.gpu.dram_write_mbs / 1000, 1))
+            // Against the memory's peak, from the agent (256 GB/s on Strix Halo).
+            fraction: root.gpu.dram_pct !== null && root.gpu.dram_pct !== undefined ? root.gpu.dram_pct / 100 : -1
             color: S.cpu
         }
         Meter {

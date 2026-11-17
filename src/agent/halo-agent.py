@@ -131,6 +131,10 @@ class NvProcess(C.Structure):
                 ("gpuInstanceId", C.c_uint), ("computeInstanceId", C.c_uint)]
 
 
+class NvViolation(C.Structure):
+    _fields_ = [("referenceTime", C.c_ulonglong), ("violationTime", C.c_ulonglong)]
+
+
 class NvProcessUtil(C.Structure):
     _fields_ = [("pid", C.c_uint), ("timeStamp", C.c_ulonglong), ("smUtil", C.c_uint),
                 ("memUtil", C.c_uint), ("encUtil", C.c_uint), ("decUtil", C.c_uint)]
@@ -146,6 +150,9 @@ class Nvidia:
                (0x40, "Thermal (hardware)"), (0x8, "Hardware slowdown"), (0x2, "Application clocks"),
                (0x10, "Sync boost")]
     CLOCKS = [(0, "Graphics"), (1, "SM"), (2, "Memory"), (3, "Video")]
+    # nvmlPerfPolicyType_t: the time spent held below the requested clock,
+    # for each cause. Counted in ns since the driver loaded.
+    VIOLATIONS = [(0, "power"), (1, "thermal"), (3, "board"), (5, "reliability"), (2, "sync_boost")]
     UNSIGNED_MAX = 0xFFFFFFFFFFFFFFFF
 
     def __init__(self):
@@ -257,6 +264,32 @@ class Nvidia:
             "vram_used": mem.used if has_mem else None,
             "vram_total": mem.total if has_mem else None,
         }
+        # NVENC sessions with their average frame rate and latency (us).
+        sessions, fps, latency = C.c_uint(), C.c_uint(), C.c_uint()
+        fn = getattr(self.lib, "nvmlDeviceGetEncoderStats", None)
+        if fn is not None and fn(h, C.byref(sessions), C.byref(fps), C.byref(latency)) == 0:
+            block["enc_sessions"] = sessions.value
+            block["enc_fps"] = fps.value if sessions.value else None
+            block["enc_latency_us"] = latency.value if sessions.value else None
+        # Energy since the driver loaded, so the viewer can total a job.
+        energy = self._get("nvmlDeviceGetTotalEnergyConsumption", h, ctype=C.c_ulonglong)
+        block["energy_j"] = round(energy / 1000, 1) if energy is not None else None
+        # Share of the last interval held back by each cause, which unlike
+        # the reason bits counts brief dips between samples too.
+        if self.ticks % 2 == 1 or "violation" not in cache:
+            held = {}
+            fn = getattr(self.lib, "nvmlDeviceGetViolationStatus", None)
+            for policy, name in self.VIOLATIONS if fn is not None else []:
+                v = NvViolation()
+                if fn(h, policy, C.byref(v)) != 0:
+                    continue
+                key = ("nvviol", id(h), policy)
+                old = cache.get(key)
+                cache[key] = (v.referenceTime, v.violationTime)
+                if old and v.referenceTime > old[0]:
+                    held[name] = round(min(100.0, 100.0 * (v.violationTime - old[1]) / ((v.referenceTime - old[0]) * 1000)), 1)
+            cache["violation"] = held or None
+        block["held_pct"] = cache["violation"]
         block["socket_w"] = block["power_w"]
         throttling = [label for bit, label in self.REASONS if reasons and reasons & bit] if reasons is not None else None
         return block, throttling
@@ -290,6 +323,8 @@ class Nvidia:
                     if s.pid:
                         entry = out.setdefault(s.pid, {"mem": 0, "util": None})
                         entry["util"] = max(entry["util"] or 0, s.smUtil)
+                        entry["enc"] = max(entry.get("enc", 0), s.encUtil)
+                        entry["dec"] = max(entry.get("dec", 0), s.decUtil)
         for entry in out.values():
             if entry["util"] is None:
                 entry["util"] = 0
@@ -713,6 +748,39 @@ def dpm_levels(gpu, name):
     return sorted({int(m) for m in re.findall(r"(\d+)\s*[Mm]hz", read(gpu + "/pp_dpm_" + name, ""))})
 
 
+# Memory bus width in bits for AMD APUs, by PCI device id. sysfs doesn't say,
+# and LPDDR5X moves 8 transfers per memory clock, so the peak is
+# max mclk (MHz) x width / 1000 in GB/s: 1000 x 256 / 1000 = 256 GB/s on Strix
+# Halo. Unknown parts report no peak rather than a guess.
+AMD_BUS_BITS = {0x1586: 256, 0x150E: 128, 0x1114: 128, 0x15BF: 128, 0x15C8: 128}
+
+
+def amd_peak_gbs(gpu):
+    try:
+        width = AMD_BUS_BITS.get(int(read(gpu + "/device") or "0", 16)) if gpu else None
+    except ValueError:
+        width = None
+    levels = dpm_levels(gpu, "mclk") if gpu else []
+    return round(max(levels) * width / 1000) if width and levels else None
+
+
+KFD = "/sys/class/kfd/kfd"
+
+
+def kfd_gpus():
+    """KFD's id for each GPU, with its compute-unit count. ROCm jobs are
+    listed per GPU id under /sys/class/kfd/kfd/proc, for every user."""
+    out = {}
+    for node in glob.glob(KFD + "/topology/nodes/*"):
+        gid = read(node + "/gpu_id")
+        if not gid or gid == "0":
+            continue
+        props = dict(l.split(None, 1) for l in (read(node + "/properties") or "").splitlines() if " " in l)
+        simd, per_cu = int(props.get("simd_count", 0)), int(props.get("simd_per_cu", 1)) or 1
+        out[gid] = simd // per_cu
+    return out
+
+
 def max_sclk(gpu):
     clocks = dpm_levels(gpu, "sclk")
     return max(clocks) if clocks else None
@@ -787,6 +855,8 @@ class Agent:
         self.intel = None if self.tegra or self.nvidia or self.gpu else load_intel()
         self.primary = "tegra" if self.tegra else "nvidia" if self.nvidia else "amd" if self.gpu else "intel" if self.intel else None
         self.engine_busy = {}
+        self.mem_peak_gbs = amd_peak_gbs(self.gpu) if self.primary == "amd" else None
+        self.kfd = kfd_gpus() if self.primary == "amd" else {}
         self.groups = cpu_groups()
         self.disk = root_disk()
         self.cores = physical_cores(self.groups)
@@ -812,6 +882,7 @@ class Agent:
             metrics = read_gpu_metrics(self.gpu + "/gpu_metrics")
             vram = read_int(self.gpu + "/mem_info_vram_total")
             gtt = read_int(self.gpu + "/mem_info_gtt_total")
+            peak = amd_peak_gbs(self.gpu)
             gpu_info = {
                 "vendor": "amd",
                 "name": gpu_name,
@@ -819,12 +890,14 @@ class Agent:
                 # gpu_metrics format 3 is the APU table (Strix Point/Halo):
                 # the GPU borrows system RAM, so memory is shown as one pool.
                 "unified": metrics is not None,
+                "mem_peak_gbs": peak,
                 "throttle_kinds": [label for _, label in THROTTLES],
                 "details": [d for d in [
                     ["Driver", "amdgpu"],
                     ["VRAM carve-out", "%.0f GiB" % (vram / 2**30) if vram else None],
                     ["Shared (GTT)", "%.0f GiB" % (gtt / 2**30) if gtt else None],
                     ["Max shader clock", "%s MHz" % max_sclk(self.gpu) if max_sclk(self.gpu) else None],
+                    ["Peak memory bandwidth", "%d GB/s" % peak if peak else None],
                 ] if d[1]],
             }
         if gpu_info:
@@ -962,6 +1035,12 @@ class Agent:
             out["media"] = valid(metrics.average_vcn_activity)
             out["dram_read_mbs"] = valid(metrics.average_dram_reads)
             out["dram_write_mbs"] = valid(metrics.average_dram_writes)
+            # Text generation in an LLM is bound by memory bandwidth, so this
+            # share of the peak is the number to watch.
+            if self.mem_peak_gbs and out["dram_read_mbs"] is not None and out["dram_write_mbs"] is not None:
+                out["dram_pct"] = round(min(100.0, (out["dram_read_mbs"] + out["dram_write_mbs"]) / 10.0 / self.mem_peak_gbs), 1)
+            out["uclk_mhz"] = valid(metrics.average_uclk_frequency)
+            out["fclk_mhz"] = valid(metrics.average_fclk_frequency)
             out["apu_w"] = round(metrics.average_apu_power / 1000, 1) if valid(metrics.average_apu_power, 0xFFFFFFFF) is not None else None
             out["temp_gfx_c"] = round(metrics.temperature_gfx / 100, 1) if valid(metrics.temperature_gfx) else None
             out["temp_soc_c"] = round(metrics.temperature_soc / 100, 1) if valid(metrics.temperature_soc) else None
@@ -1164,6 +1243,10 @@ class Agent:
                     p["gpu_mem"] = entry["mem"] or None
                     p["gpu_vram"] = entry["mem"]
                     p["gpu"] = entry["util"]
+                    eb = {k: entry[k] for k in ("enc", "dec") if entry.get(k)}
+                    if eb:
+                        p["engine_busy"] = eb
+                        p["engines"] = sorted(eb)
         # DRM fdinfo carries GPU memory for AMD (and Intel); NVIDIA's driver
         # reports through NVML above instead.
         own = [p for p in procs if self._owned(p["pid"])] if self.primary in ("amd", "intel") else []
@@ -1184,10 +1267,38 @@ class Agent:
                     totals[engine] = totals.get(engine, 0.0) + share
                     if share > 0.5:
                         p["engines"].append(engine)
+                        p.setdefault("engine_busy", {})[engine] = round(min(100.0, share), 1)
                     if engine.startswith("gfx") or engine == "render":
                         busiest = max(busiest, share)
             p["gpu"] = round(min(100.0, busiest), 1) if engines else None
-        for key in [k for k in self.prev if k[0] == "eng" and k[1] not in live]:
+        # ROCm/HIP work runs on user-mode queues the kernel never schedules,
+        # so fdinfo engine time misses it. KFD lists every user's compute
+        # processes with their memory, queues, time evicted and (on newer
+        # kernels) how many compute units their waves fill right now.
+        by_pid = {p["pid"]: p for p in procs}
+        for d in glob.glob(KFD + "/proc/*") if self.kfd else []:
+            p = by_pid.get(int(os.path.basename(d)))
+            if not p:
+                continue
+            mem, evicted, occupied, cus = 0, 0, None, 0
+            for gid, count in self.kfd.items():
+                mem += read_int(d + "/vram_" + gid) or 0
+                evicted += read_int(d + "/stats_%s/evicted_ms" % gid) or 0
+                occ = read_int(d + "/stats_%s/cu_occupancy" % gid)
+                if occ is not None:
+                    occupied, cus = (occupied or 0) + occ, cus + count
+            ev = self.delta(("kfd", p["pid"], p["_start"]), evicted)
+            p["kfd"] = {"queues": len(glob.glob(d + "/queues/*")),
+                        "mem": mem,
+                        "evicted_pct": round(min(100.0, ev / 10.0 / dt), 1) if ev is not None and dt else None,
+                        "cu_pct": round(100.0 * occupied / cus, 1) if occupied is not None and cus else None}
+            if "compute" not in p["engines"]:
+                p["engines"].append("compute")
+            if not p["gpu_mem"]:
+                p["gpu_mem"] = mem or None
+            if p["kfd"]["cu_pct"] is not None:
+                p["gpu"] = max(p["gpu"] or 0, p["kfd"]["cu_pct"])
+        for key in [k for k in self.prev if k[0] in ("eng", "kfd") and k[1] not in live]:
             del self.prev[key]
         self.engine_busy = {k: round(min(100.0, v), 1) for k, v in totals.items()}
 
@@ -1226,6 +1337,16 @@ class Agent:
             gpu, throttling = self.intel.sample(dt, self.engine_busy)
         elif self.primary not in ("tegra", "nvidia"):
             gpu, throttling = self.gpu_block(metrics), self.throttling(metrics)
+            if gpu is not None:
+                # Engine time from our own processes' fdinfo: graphics,
+                # compute, video and so on. Other users' work needs root.
+                gpu["engines"] = [{"name": k, "busy": v} for k, v in sorted(self.engine_busy.items())]
+                # With one ROCm job on the GPU, the device's busy figure is
+                # that job's, give or take the desktop; say it's an estimate.
+                compute = [p for p in procs if p.get("kfd") and p["kfd"]["cu_pct"] is None]
+                if len(compute) == 1 and gpu.get("busy") is not None:
+                    compute[0]["gpu"] = max(compute[0]["gpu"] or 0, gpu["busy"])
+                    compute[0]["gpu_estimated"] = True
         return {
             "type": "sample",
             "time": time.time(),
