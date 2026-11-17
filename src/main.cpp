@@ -7,6 +7,8 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTimer>
 #include <QTextStream>
 #include <QUrl>
 #include <QtQml>
@@ -64,7 +66,11 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    Backend backend(Backend::loadHosts(raw.mid(1), QDir::homePath() + "/.config/halo/hosts"));
+    // Hosts typed on the command line are a one-off; only a dashboard that
+    // came from the hosts file saves additions back to it.
+    const QString hostsFile = QDir::homePath() + "/.config/halo/hosts";
+    const bool fromFile = Backend::hostArguments(raw.mid(1)).isEmpty();
+    Backend backend(Backend::loadHosts(raw.mid(1), hostsFile), fromFile ? hostsFile : QString());
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -81,5 +87,15 @@ int main(int argc, char *argv[]) {
         return 1;
 
     backend.startAll();
+
+    // Grabs the whole window, dialogs included, once a few samples are in.
+    const QString screenshot = qEnvironmentVariable("HALO_SCREENSHOT");
+    if (!screenshot.isEmpty()) {
+        QTimer::singleShot(14000, &app, [&engine, screenshot] {
+            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0)))
+                window->grabWindow().save(screenshot);
+            QCoreApplication::quit();
+        });
+    }
     return app.exec();
 }

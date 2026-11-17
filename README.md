@@ -43,20 +43,25 @@ CPU and GPU cards:
 
 ```sh
 halo sw-nimo              # watch one host
-halo sw-nimo box2         # several; switch with 1–9 or J/K
+halo sw-nimo box2         # several; switch with Ctrl+1–9 or J/K
 halo localhost            # this machine
 halo agent | ssh host python3 -u -    # run the agent by hand
 ```
 
 With no arguments halo reads `~/.config/halo/hosts` (one host per line, `#`
-comments allowed) and falls back to `localhost`.
+comments allowed) and falls back to `localhost`. The **+** under the host list
+(or `Ctrl+N`) adds a host, and the **×** on a hovered host removes it; both
+are saved back to that file. Hosts given on the command line are not saved.
+
+On Omarchy, Hyprland keeps `Super`+number for workspaces, so use `Ctrl`.
 
 | Key     | Action                       |
 |---------|------------------------------|
 | `O` `C` `G` | Overview, CPU or GPU page |
 | `Tab`   | Next page                    |
 | `Esc`   | Back to the overview         |
-| `1`–`9` | Show host 1 to 9             |
+| `Ctrl`+`1`–`9` | Show host 1 to 9 (`Cmd` on macOS; `Super` too where the desktop leaves it free) |
+| `Ctrl`+`N` | Add a host                |
 | `J`/`K` | Next / previous host         |
 | `Space` | Pause or resume the numbers  |
 | `S`     | Change the process sort      |
@@ -73,7 +78,7 @@ bin/install    # makepkg -fsi: installs halo and its launcher entry
 ```
 
 `HALO_SCREENSHOT=out.png [HALO_SCREENSHOT_SIZE=944x504] build/halo host`
-renders the window offscreen after a few samples and quits; add
+renders the whole window, dialogs included, after a few samples and quits; add
 `HALO_PAGE=cpu` or `gpu` to render a detail page.
 
 ## Limits

@@ -38,40 +38,42 @@ ApplicationWindow {
         var size = screenshotSize.split("x")
         if (size.length === 2) { win.minimumWidth = 0; win.minimumHeight = 0; win.width = +size[0]; win.height = +size[1] }
     }
-    Timer {
-        interval: 14000
-        running: screenshotPath !== ""
-        onTriggered: page.grabToImage(function (result) {
-            result.saveToFile(screenshotPath)
-            Qt.quit()
-        })
-    }
 
-    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; onActivated: if (win.helpVisible) win.helpVisible = false; else win.page = "overview" }
-    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; onActivated: win.page = "overview" }
-    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; onActivated: win.page = "cpu" }
-    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; onActivated: win.page = "gpu" }
+    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: if (win.helpVisible) win.helpVisible = false; else win.page = "overview" }
+    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "overview" }
+    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "cpu" }
+    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "gpu" }
     Shortcut {
         sequence: "Tab"; context: Qt.ApplicationShortcut
+        enabled: !addDialog.visible
         onActivated: {
             var ids = win.pages.map(function (p) { return p.id })
             win.page = ids[(ids.indexOf(win.page) + 1) % ids.length]
         }
     }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; onActivated: if (win.host) win.host.paused = !win.host.paused }
-    Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; onActivated: if (win.host) win.host.reconnect() }
-    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; onActivated: processes.cycleSort() }
-    Shortcut { sequence: "J"; context: Qt.ApplicationShortcut; onActivated: backend.currentIndex = (backend.currentIndex + 1) % backend.hosts.length }
-    Shortcut { sequence: "K"; context: Qt.ApplicationShortcut; onActivated: backend.currentIndex = (backend.currentIndex + backend.hosts.length - 1) % backend.hosts.length }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: Qt.quit() }
+    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: if (win.host) win.host.paused = !win.host.paused }
+    Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: if (win.host) win.host.reconnect() }
+    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: processes.cycleSort() }
+    Shortcut { sequence: "J"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: backend.currentIndex = (backend.currentIndex + 1) % backend.hosts.length }
+    Shortcut { sequence: "K"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: backend.currentIndex = (backend.currentIndex + backend.hosts.length - 1) % backend.hosts.length }
+    // Ctrl+1–9 picks a host (Qt maps Ctrl to Cmd on macOS). Super+1–9 is
+    // registered too, but Hyprland on Omarchy keeps Super+number for
+    // workspaces, so it only reaches halo on desktops that leave it free.
     Repeater {
-        model: Math.min(9, backend.hosts.length)
+        model: 9
         delegate: Item {
             required property int index
-            Shortcut { sequence: "" + (index + 1); context: Qt.ApplicationShortcut; onActivated: backend.currentIndex = index }
+            Shortcut {
+                sequences: ["Ctrl+" + (index + 1), "Meta+" + (index + 1)]
+                context: Qt.ApplicationShortcut
+                enabled: index < backend.hosts.length
+                onActivated: backend.currentIndex = index
+            }
         }
     }
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; onActivated: addDialog.openFresh() }
 
     function statusColor(h) {
         if (!h) return S.faint
@@ -185,9 +187,46 @@ ApplicationWindow {
                                         color: S.dim; font.pixelSize: 11
                                     }
                                 }
-                                Text { text: hostRow.index < 9 ? "" + (hostRow.index + 1) : ""; color: S.faint; font.pixelSize: 11 }
+                                Text {
+                                    visible: !hover.hovered || backend.hosts.length < 2
+                                    text: hostRow.index < 9 ? qsTr("Ctrl %1").arg(hostRow.index + 1) : ""
+                                    color: S.faint; font.pixelSize: 10
+                                }
+                                Text {
+                                    visible: hover.hovered && backend.hosts.length > 1
+                                    text: "×"
+                                    color: removeHover.hovered ? S.bad : S.dim
+                                    font.pixelSize: 18
+                                    HoverHandler { id: removeHover; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: backend.removeHost(hostRow.index) }
+                                    ToolTip.visible: removeHover.hovered
+                                    ToolTip.text: qsTr("Remove from dashboard")
+                                }
                             }
                         }
+                    }
+
+                    Rectangle {
+                        id: addButton
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 52
+                        Layout.topMargin: 4
+                        radius: Math.min(6, theme.radius)
+                        color: addHover.hovered ? Qt.rgba(1, 1, 1, 0.05) : "transparent"
+                        border.color: addHover.hovered ? theme.accent : S.border
+                        border.width: 1
+                        HoverHandler { id: addHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: addDialog.openFresh() }
+                        Text {
+                            anchors.centerIn: parent
+                            text: "+"
+                            color: addHover.hovered ? theme.accent : S.dim
+                            font.pixelSize: 34
+                            font.weight: Font.Light
+                        }
+                        ToolTip.visible: addHover.hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Add a host (Ctrl+N)")
                     }
 
                     // Alerts are things worth looking up from a render for.
@@ -410,6 +449,98 @@ ApplicationWindow {
             }
         }
 
+        // ---------------------------------------------------- add host
+        Dialog {
+            id: addDialog
+            anchors.centerIn: parent
+            width: 460
+            modal: true
+            title: qsTr("Add a host")
+            // Popups do not inherit these from the window.
+            Material.theme: Material.Dark
+            Material.accent: theme.accent
+            Material.roundedScale: theme.radius
+            Material.background: S.panelRaised
+            property string error: ""
+
+            // A plain card like the panels, rather than Material's elevated
+            // surface, so it matches the window and draws the same anywhere.
+            background: Rectangle {
+                color: S.panelRaised
+                border.color: S.border
+                radius: theme.radius
+            }
+            header: Text {
+                text: addDialog.title
+                color: S.text
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+                leftPadding: 24; topPadding: 20; bottomPadding: 6
+            }
+
+            function openFresh() {
+                error = ""
+                hostField.text = ""
+                open()
+                hostField.forceActiveFocus()
+            }
+            function submit() {
+                error = backend.addHost(hostField.text)
+                if (error === "") {
+                    win.page = "overview"
+                    close()
+                }
+            }
+
+            // Sized by its content, not anchored, so the dialog grows to fit.
+            ColumnLayout {
+                width: parent.width
+                spacing: 10
+                TextField {
+                    id: hostField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("SSH alias, hostname, or user@host")
+                    onAccepted: addDialog.submit()
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: addDialog.error !== ""
+                    text: addDialog.error
+                    color: S.bad; font.pixelSize: 12; wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: S.dim; font.pixelSize: 12
+                    text: qsTr("halo connects with “ssh <host> python3”, so this machine needs key-based SSH to it and the host needs Python 3. Nothing is installed there.")
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: !backend.saves
+                    wrapMode: Text.Wrap
+                    color: S.warn; font.pixelSize: 12
+                    text: qsTr("Hosts were given on the command line, so this one is not saved.")
+                }
+            }
+
+            // Add is an action, not Accept, so a refused name keeps the
+            // dialog open with the reason shown.
+            footer: DialogButtonBox {
+                Material.background: "transparent"
+                Button {
+                    text: qsTr("Cancel")
+                    flat: true
+                    DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                }
+                Button {
+                    text: qsTr("Add")
+                    highlighted: true
+                    DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                    onClicked: addDialog.submit()
+                }
+            }
+        }
+
         // ---------------------------------------------------- shortcuts
         Rectangle {
             anchors.fill: parent
@@ -433,7 +564,8 @@ ApplicationWindow {
                             ["O C G", qsTr("Overview, CPU or GPU page")],
                             ["Tab", qsTr("Next page")],
                             ["Esc", qsTr("Back to the overview")],
-                            ["1 – 9", qsTr("Show host 1 to 9")],
+                            ["Ctrl 1–9", qsTr("Show host 1 to 9")],
+                            ["Ctrl N", qsTr("Add a host")],
                             ["J / K", qsTr("Next / previous host")],
                             ["Space", qsTr("Pause or resume the numbers")],
                             ["S", qsTr("Change the process sort")],
@@ -445,7 +577,7 @@ ApplicationWindow {
                             required property var modelData
                             spacing: 14
                             Rectangle {
-                                Layout.preferredWidth: 64
+                                Layout.preferredWidth: 78
                                 Layout.preferredHeight: 24
                                 radius: Math.min(4, theme.radius)
                                 color: S.track

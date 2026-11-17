@@ -2,9 +2,14 @@
 
 #include "hostconnection.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QSaveFile>
 
-Backend::Backend(const QStringList &hosts, QObject *parent) : QObject(parent) {
+Backend::Backend(const QStringList &hosts, const QString &configFile, QObject *parent)
+    : QObject(parent), m_configFile(configFile) {
     for (const QString &host : hosts)
         m_hosts.append(new HostConnection(host, this));
 }
@@ -16,16 +21,92 @@ void Backend::setCurrentIndex(int index) {
     emit currentChanged();
 }
 
+QStringList Backend::hostNames() const {
+    QStringList names;
+    for (QObject *host : m_hosts)
+        names.append(static_cast<HostConnection *>(host)->name());
+    return names;
+}
+
 void Backend::startAll() {
+    m_started = true;
     for (QObject *host : m_hosts)
         static_cast<HostConnection *>(host)->start();
 }
 
-QStringList Backend::loadHosts(const QStringList &arguments, const QString &configFile) {
+// An SSH alias, hostname, IP address, or user@host. Anything else could be
+// read by ssh as an option, so it is refused.
+bool Backend::validHostName(const QString &name) {
+    static const QRegularExpression valid("^[A-Za-z0-9_][A-Za-z0-9._:@%-]*$");
+    return valid.match(name).hasMatch();
+}
+
+QString Backend::addHost(const QString &raw) {
+    const QString name = raw.trimmed();
+    if (name.isEmpty())
+        return tr("Enter a host name.");
+    if (!validHostName(name))
+        return tr("Use an SSH alias, a hostname or address, or user@host.");
+    const int existing = hostNames().indexOf(name);
+    if (existing >= 0) {
+        setCurrentIndex(existing);
+        return tr("%1 is already on the dashboard.").arg(name);
+    }
+    auto *host = new HostConnection(name, this);
+    m_hosts.append(host);
+    emit hostsChanged();
+    setCurrentIndex(m_hosts.size() - 1);
+    if (m_started)
+        host->start();
+    save();
+    return {};
+}
+
+void Backend::removeHost(int index) {
+    if (index < 0 || index >= m_hosts.size() || m_hosts.size() == 1)
+        return;
+    QObject *host = m_hosts.takeAt(index);
+    static_cast<HostConnection *>(host)->stop();
+    // Point at a host that still exists before QML drops the old one.
+    if (m_current >= m_hosts.size() || m_current > index)
+        m_current = qMax(0, m_current - 1);
+    emit hostsChanged();
+    emit currentChanged();
+    host->deleteLater();
+    save();
+}
+
+// Rewrites the hosts file atomically, keeping its comment lines.
+void Backend::save() const {
+    if (m_configFile.isEmpty())
+        return;
+    QStringList comments;
+    QFile current(m_configFile);
+    if (current.open(QIODevice::ReadOnly)) {
+        for (const QByteArray &line : current.readAll().split('\n'))
+            if (line.trimmed().startsWith('#'))
+                comments.append(QString::fromUtf8(line));
+    }
+    if (comments.isEmpty())
+        comments.append("# Hosts halo watches, one per line.");
+    QDir().mkpath(QFileInfo(m_configFile).absolutePath());
+    QSaveFile file(m_configFile);
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write((comments + hostNames()).join('\n').toUtf8() + "\n");
+    file.commit();
+}
+
+QStringList Backend::hostArguments(const QStringList &arguments) {
     QStringList hosts;
     for (const QString &argument : arguments)
         if (!argument.startsWith('-') && !hosts.contains(argument))
             hosts.append(argument);
+    return hosts;
+}
+
+QStringList Backend::loadHosts(const QStringList &arguments, const QString &configFile) {
+    QStringList hosts = hostArguments(arguments);
     if (!hosts.isEmpty())
         return hosts;
 

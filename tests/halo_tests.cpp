@@ -28,6 +28,36 @@ private slots:
         QCOMPARE(Backend::loadHosts({}, config), QStringList({"sw-nimo", "box2"}));
     }
 
+    void addingHostsValidatesAndSaves()
+    {
+        QTemporaryDir dir;
+        const QString config = dir.path() + "/halo/hosts";
+        Backend backend({"sw-nimo"}, config);
+        QCOMPARE(backend.addHost("  "), QString("Enter a host name."));
+        QVERIFY(!backend.addHost("-oProxyCommand=evil").isEmpty());
+        QVERIFY(!backend.addHost("sw-nimo").isEmpty());
+        QCOMPARE(backend.addHost("me@box2.lan"), QString());
+        QCOMPARE(backend.hostNames(), QStringList({"sw-nimo", "me@box2.lan"}));
+        QCOMPARE(backend.currentIndex(), 1);
+        QCOMPARE(Backend::loadHosts({}, config), QStringList({"sw-nimo", "me@box2.lan"}));
+
+        backend.removeHost(0);
+        QCOMPARE(backend.hostNames(), QStringList({"me@box2.lan"}));
+        QCOMPARE(backend.currentIndex(), 0);
+        QCOMPARE(Backend::loadHosts({}, config), QStringList({"me@box2.lan"}));
+        backend.removeHost(0);  // the last host stays
+        QCOMPARE(backend.hostNames().size(), 1);
+    }
+
+    void commandLineHostsAreNotSaved()
+    {
+        QTemporaryDir dir;
+        Backend backend({"sw-nimo"});
+        QVERIFY(!backend.saves());
+        QCOMPARE(backend.addHost("box2"), QString());
+        QVERIFY(!QFile::exists(dir.path() + "/hosts"));
+    }
+
     void commandUsesSshExceptForLocalhost()
     {
         QString program;
