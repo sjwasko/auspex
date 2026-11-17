@@ -18,6 +18,7 @@ RowLayout {
     readonly property var info: host && host.hello.gpu ? host.hello.gpu : ({})
     readonly property bool unified: info.unified !== false
     readonly property bool tegra: info.vendor === "tegra"
+    readonly property bool intel: info.vendor === "intel"
     // A Jetson draws tens of watts, not the 120 W of a Strix Halo.
     readonly property real powerScale: tegra ? Math.max(10, (gpu.cap_w || 25) * 1.2)
                                      : unified ? Math.max(140, gpu.cap_w || 0) : Math.max(10, (gpu.cap_w || 100) * 1.1)
@@ -52,13 +53,23 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         title: qsTr("Power")
-        note: root.tegra ? qsTr("whole module") : root.unified ? qsTr("whole chip") : qsTr("GPU board")
-        value: root.gpu.power_w === null && !root.unified ? qsTr("No sensor") : F.watts(root.gpu.power_w !== undefined ? root.gpu.power_w : root.gpu.socket_w)
+        note: root.intel ? qsTr("needs root") : root.tegra ? qsTr("whole module") : root.unified ? qsTr("whole chip") : qsTr("GPU board")
+        value: root.intel ? "—" : root.gpu.power_w === null && !root.unified ? qsTr("No sensor") : F.watts(root.gpu.power_w !== undefined ? root.gpu.power_w : root.gpu.socket_w)
         valueColor: root.throttling.length ? S.warn : S.text
         ColumnLayout {
             anchors.fill: parent
             spacing: 6
+            Text {
+                visible: root.intel
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                verticalAlignment: Text.AlignVCenter
+                wrapMode: Text.Wrap
+                text: qsTr("Intel's power counter (RAPL) is readable only by root.")
+                color: S.dim; font.pixelSize: 12
+            }
             Graph {
+                visible: !root.intel
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 values: root.host ? root.host.powerHistory : []

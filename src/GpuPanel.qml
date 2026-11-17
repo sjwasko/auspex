@@ -15,6 +15,12 @@ Panel {
     readonly property var info: hello.gpu || ({})
     readonly property bool nvidia: info.vendor === "nvidia"
     readonly property bool tegra: info.vendor === "tegra"
+    readonly property bool intel: info.vendor === "intel"
+    function engine(name) {
+        var list = gpu.engines || []
+        for (var i = 0; i < list.length; i++) if (list[i].name === name) return list[i].busy
+        return null
+    }
     readonly property var hist: host ? host.histories : ({})
 
     title: hello.gpu_name ? qsTr("GPU · %1").arg(hello.gpu_name) : qsTr("GPU")
@@ -49,7 +55,7 @@ Panel {
             color: S.gpu
         }
         Meter {
-            label: qsTr("Temperature")
+            label: root.intel ? qsTr("CPU package") : qsTr("Temperature")
             value: root.gpu.fan !== null && root.gpu.fan !== undefined
                    ? qsTr("%1 · fan %2").arg(F.temp(root.gpu.temp_c)).arg(F.pct(root.gpu.fan)) : F.temp(root.gpu.temp_c)
             fraction: (root.gpu.temp_c || 0) / 100
@@ -59,7 +65,7 @@ Panel {
         // Jetson has one rail for its CPU, GPU and vision engines together.
         // NVIDIA reports the board against its limit, when it has a sensor.
         Meter {
-            visible: !root.nvidia
+            visible: !root.nvidia && !root.intel
             label: root.tegra ? qsTr("CPU+GPU rail") : qsTr("Graphics power")
             value: F.watts(root.gpu.gfx_w)
             fraction: root.gpu.socket_w ? (root.gpu.gfx_w || 0) / root.gpu.socket_w : -1
@@ -75,7 +81,7 @@ Panel {
             color: S.gpu
         }
         Meter {
-            label: root.nvidia ? qsTr("Encode · decode") : root.tegra ? qsTr("Video engines") : qsTr("Media engine")
+            label: root.nvidia ? qsTr("Encode · decode") : root.tegra ? qsTr("Video engines") : root.intel ? qsTr("Video engine") : qsTr("Media engine")
             value: root.nvidia ? qsTr("%1 · %2").arg(F.pct(root.gpu.enc)).arg(F.pct(root.gpu.dec)) : F.pct(root.gpu.media)
             fraction: (root.gpu.media || 0) / 100
             color: S.vram
@@ -87,8 +93,17 @@ Panel {
             fraction: root.gpu.cap_w ? (root.gpu.power_w || 0) / root.gpu.cap_w : -1
             color: S.gpu
         }
+        // Intel's engine time is read from our own processes' DRM fdinfo;
+        // the system-wide counters need root.
         Meter {
-            visible: !root.nvidia && !root.tegra
+            visible: root.intel
+            label: qsTr("Render (yours)")
+            value: F.pct(root.engine("render"))
+            fraction: (root.engine("render") || 0) / 100
+            color: S.gpu
+        }
+        Meter {
+            visible: !root.nvidia && !root.tegra && !root.intel
             label: qsTr("Memory traffic")
             value: root.gpu.dram_read_mbs === null || root.gpu.dram_read_mbs === undefined ? "—"
                  : qsTr("R %1  W %2 GB/s").arg(F.num(root.gpu.dram_read_mbs / 1000, 1)).arg(F.num(root.gpu.dram_write_mbs / 1000, 1))

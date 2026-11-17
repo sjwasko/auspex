@@ -244,6 +244,9 @@ ApplicationWindow {
                             var t = win.sample.throttling || []
                             for (var i = 0; i < t.length; i++) list.push(qsTr("Throttling: %1").arg(t[i]))
                             var c = win.sample.cpu || {}, g = win.sample.gpu || {}, m = win.sample.memory || {}
+                            // Heat warnings that don't slow anything down, like a Jetson's hot-surface alert.
+                            var w = g.warnings || []
+                            for (var k = 0; k < w.length; k++) list.push(qsTranslate("Warning", w[k]))
                             if (c.temp_c >= 95) list.push(qsTr("CPU at %1").arg(F.temp(c.temp_c)))
                             if (g.temp_c >= 95) list.push(qsTr("GPU at %1").arg(F.temp(g.temp_c)))
                             if (m.gtt_total && m.gtt_used / m.gtt_total > 0.9) list.push(qsTr("GPU memory over 90%"))

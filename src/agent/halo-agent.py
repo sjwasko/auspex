@@ -307,7 +307,7 @@ class Tegra:
     # GPU generation per device-tree name, with CUDA cores per TPC.
     GPUS = {"ga10b": ("Ampere GA10B", 256), "gv11b": ("Volta GV11B", 128), "gp10b": ("Pascal GP10B", 128),
             "gm20b": ("Maxwell GM20B", 128)}
-    THROTTLES = ["Thermal (CPU)", "Thermal (GPU)", "Thermal (SoC)", "Thermal (CV)", "Hot surface", "Overcurrent"]
+    THROTTLES = ["Thermal (CPU)", "Thermal (GPU)", "Thermal (SoC)", "Thermal (CV)", "Overcurrent"]
 
     def __init__(self):
         gpu = next(iter(sorted(glob.glob("/sys/class/devfreq/*.gpu")) + sorted(glob.glob("/sys/class/devfreq/*.gv11b"))), None)
@@ -363,6 +363,7 @@ class Tegra:
                 label = {"cpu": "Thermal (CPU)", "gpu": "Thermal (GPU)"}.get(part) or \
                     ("Thermal (SoC)" if part.startswith("soc") else "Thermal (CV)" if part.startswith("cv") else None)
             elif kind == "hot-surface-alert":
+                # The skin-temperature alert raises the fan; it does not cut clocks.
                 label = "Hot surface"
             elif kind.startswith("devfreq-") and kind.endswith(".gpu"):
                 label = "Thermal (GPU)"
@@ -486,6 +487,7 @@ class Tegra:
             d = self.delta(("oc", path), read_int(path))
             if d and d > 0:
                 active.add("Overcurrent")
+        block["warnings"] = ["Module surface is hot"] if "Hot surface" in active else []
         return block, [k for k in self.THROTTLES if k in active]
 
 
@@ -494,6 +496,158 @@ def load_tegra():
         return Tegra()
     except OSError:
         return None
+
+
+def pci_name(vendor, device):
+    """The device's name from the PCI ID database, if the system has one."""
+    for path in ("/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                inside = False
+                for line in f:
+                    # Comments sit inside vendor sections; they end nothing.
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    if not line.startswith("\t"):
+                        if inside:
+                            return None
+                        inside = line[:4].lower() == vendor
+                    elif inside and not line.startswith("\t\t") and line[1:5].lower() == device:
+                        return line[5:].strip()
+        except OSError:
+            continue
+    return None
+
+
+class Intel:
+    """Intel graphics on the i915 or xe driver. Busy is the share of time the
+    GPU was out of its RC6 sleep state, as intel_gpu_top shows it; per-engine
+    busy needs the i915 perf PMU, which needs root, so engines are summed
+    from our own processes' DRM fdinfo instead. RAPL power is root-only."""
+
+    REASONS = [("pl1", "Power (PL1, sustained)"), ("pl2", "Power (PL2, burst)"), ("pl4", "Power (PL4, peak)"),
+               ("prochot", "PROCHOT"), ("thermal", "Thermal"), ("ratl", "Thermal (running average)"),
+               ("vr_thermalert", "Voltage regulator thermal"), ("vr_tdc", "Voltage regulator current")]
+
+    def __init__(self, card):
+        self.card = card
+        self.device = os.path.realpath(card + "/device")
+        self.driver = os.path.basename(os.path.realpath(self.device + "/driver"))
+        self.prev = {}
+        self.media_gt = None
+        if self.driver == "xe":
+            gt = self.device + "/tile0/gt0"
+            freq = gt + "/freq0"
+            self.files = {k: freq + "/" + v for k, v in (("act", "act_freq"), ("cur", "cur_freq"), ("min", "min_freq"),
+                                                          ("max", "max_freq"), ("rp0", "rp0_freq"), ("rp1", "rpe_freq"),
+                                                          ("rpn", "rpn_freq"))}
+            self.idle = gt + "/gtidle/idle_residency_ms"
+            self.throttle = (freq + "/throttle", "reason_")
+            # Media has its own GT on Meteor Lake and later.
+            media = self.device + "/tile0/gt1/gtidle/idle_residency_ms"
+            self.media_gt = media if os.path.exists(media) else None
+        else:
+            gt = card + "/gt/gt0"
+            if os.path.isdir(gt):
+                self.files = {k: gt + "/rps_" + v for k, v in (("act", "act_freq_mhz"), ("cur", "cur_freq_mhz"),
+                                                                ("min", "min_freq_mhz"), ("max", "max_freq_mhz"),
+                                                                ("rp0", "RP0_freq_mhz"), ("rp1", "RP1_freq_mhz"),
+                                                                ("rpn", "RPn_freq_mhz"))}
+                self.idle = gt + "/rc6_residency_ms"
+            else:
+                self.files = {k: card + "/gt_" + v for k, v in (("act", "act_freq_mhz"), ("cur", "cur_freq_mhz"),
+                                                                 ("min", "min_freq_mhz"), ("max", "max_freq_mhz"),
+                                                                 ("rp0", "RP0_freq_mhz"), ("rp1", "RP1_freq_mhz"),
+                                                                 ("rpn", "RPn_freq_mhz"))}
+                self.idle = card + "/power/rc6_residency_ms"
+            self.throttle = (gt, "throttle_reason_")
+            media = card + "/gt/gt1/rc6_residency_ms"
+            self.media_gt = media if os.path.exists(media) else None
+        if read_int(self.idle) is None and read_int(self.files["act"]) is None:
+            raise OSError("no Intel GPU counters")
+        self.reasons = [(key, label) for key, label in self.REASONS
+                        if os.path.exists("%s/%s%s" % (self.throttle[0], self.throttle[1], key))]
+        self.package = None
+        mon = find_hwmon("coretemp")
+        if mon:
+            for label in glob.glob(mon + "/temp*_label"):
+                if (read(label) or "").startswith("Package"):
+                    self.package = label.replace("_label", "_input")
+
+    def name(self):
+        raw = pci_name((read(self.device + "/vendor") or "")[2:], (read(self.device + "/device") or "")[2:])
+        if not raw:
+            return "Intel graphics"
+        m = re.match(r"^(.*?)\s*\[(.+)\]$", raw)
+        return "Intel %s (%s)" % (m.group(2), m.group(1)) if m else "Intel " + raw
+
+    def info(self):
+        f = {k: read_int(v) for k, v in self.files.items()}
+        details = [
+            ["Driver", self.driver],
+            ["PCI device", "%s:%s" % ((read(self.device + "/vendor") or "?")[2:], (read(self.device + "/device") or "?")[2:])],
+            ["Clock range", "%s–%s MHz" % (f["rpn"], f["rp0"]) if f["rpn"] and f["rp0"] else None],
+            ["Efficient clock", "%s MHz" % f["rp1"] if f["rp1"] else None],
+            ["Memory", "shared with the CPU"],
+            ["Temperature", "CPU package (no GPU sensor)" if self.package else None],
+            ["Power", "RAPL, readable only by root"],
+        ]
+        return {
+            "vendor": "intel",
+            "name": self.name(),
+            "max_mhz": f["rp0"] or f["max"],
+            "unified": True,
+            "throttle_kinds": [label for _, label in self.reasons],
+            "details": [d for d in details if d[1]],
+        }
+
+    def delta(self, key, value):
+        old = self.prev.get(key)
+        self.prev[key] = value
+        return None if old is None or value is None else value - old
+
+    def awake(self, path, dt):
+        """Percent of the last interval spent out of RC6 sleep."""
+        idle = self.delta(path, read_int(path))
+        if idle is None or not dt:
+            return None
+        return round(max(0.0, min(100.0, 100.0 - 100.0 * idle / (dt * 1000))), 1)
+
+    def sample(self, dt, engines):
+        f = {k: read_int(v) for k, v in self.files.items()}
+        temp = read_int(self.package) if self.package else None
+        video = engines.get("video")
+        block = {
+            "busy": self.awake(self.idle, dt),
+            "mhz": f["act"],
+            "req_mhz": f["cur"],
+            "temp_c": round(temp / 1000, 1) if temp else None,
+            "power_w": None, "socket_w": None, "cap_w": None, "gfx_w": None,
+            "media": self.awake(self.media_gt, dt) if self.media_gt else video,
+            "engines": [{"name": k, "busy": v} for k, v in sorted(engines.items())],
+            "clock_table": [
+                {"name": "Actual", "mhz": f["act"], "max": f["rp0"]},
+                {"name": "Requested", "mhz": f["cur"]},
+                {"name": "Lowest allowed", "mhz": f["min"]},
+                {"name": "Highest allowed", "mhz": f["max"]},
+                {"name": "Efficient (RP1)", "mhz": f["rp1"]},
+            ],
+        }
+        directory, prefix = self.throttle
+        throttling = [label for key, label in self.reasons
+                      if read_int("%s/%s%s" % (directory, prefix, key))] if self.reasons else []
+        return block, throttling
+
+
+def load_intel():
+    for card in sorted(glob.glob("/sys/class/drm/card[0-9]*")):
+        if read(card + "/device/vendor") != "0x8086" or "-" in os.path.basename(card):
+            continue
+        try:
+            return Intel(card)
+        except OSError:
+            continue
+    return None
 
 
 def load_nvidia():
@@ -627,10 +781,12 @@ class Agent:
         self.npu = next(iter(glob.glob("/sys/class/accel/accel*/device")), None)
         # A Jetson's GPU is the SoC's own, and NVML on a Jetson says little,
         # so it is checked first. Then a discrete NVIDIA card, when there is
-        # one, otherwise an AMD GPU. Intel comes later.
+        # one, otherwise an AMD GPU, otherwise Intel graphics.
         self.tegra = load_tegra()
         self.nvidia = None if self.tegra else load_nvidia()
-        self.primary = "tegra" if self.tegra else "nvidia" if self.nvidia else ("amd" if self.gpu else None)
+        self.intel = None if self.tegra or self.nvidia or self.gpu else load_intel()
+        self.primary = "tegra" if self.tegra else "nvidia" if self.nvidia else "amd" if self.gpu else "intel" if self.intel else None
+        self.engine_busy = {}
         self.groups = cpu_groups()
         self.disk = root_disk()
         self.cores = physical_cores(self.groups)
@@ -650,6 +806,8 @@ class Agent:
             gpu_info = self.tegra.info()
         elif self.primary == "nvidia":
             gpu_info = self.nvidia.info(self.nvidia.handles[0])
+        elif self.primary == "intel":
+            gpu_info = self.intel.info()
         elif self.primary == "amd":
             metrics = read_gpu_metrics(self.gpu + "/gpu_metrics")
             vram = read_int(self.gpu + "/mem_info_vram_total")
@@ -954,9 +1112,19 @@ class Agent:
                     amount = int(fields[key].split()[0]) * 1024
                     mem += amount
                     split[key[11:]] += amount
+            # i915 and xe report memory per region instead, with a unit.
+            for key, value in fields.items():
+                if key.startswith("drm-resident-") and "stolen" not in key:
+                    parts = value.split()
+                    amount = int(parts[0]) * {"KiB": 1024, "MiB": 1048576, "GiB": 1073741824}.get(parts[1] if len(parts) > 1 else "", 1)
+                    mem += amount
+                    split["gtt"] += amount
             for key, value in fields.items():
                 if key.startswith("drm-engine-") and not key.startswith("drm-engine-capacity"):
-                    engines[key[11:]] = engines.get(key[11:], 0) + int(value.split()[0])
+                    # Busy time summed over an engine class's instances (two
+                    # video engines, say) is divided by their count.
+                    capacity = int((fields.get("drm-engine-capacity-" + key[11:]) or "1").split()[0])
+                    engines[key[11:]] = engines.get(key[11:], 0) + int(value.split()[0]) // max(1, capacity)
         return (mem, engines, split) if seen else None
 
     def processes(self, dt, uptime):
@@ -998,7 +1166,8 @@ class Agent:
                     p["gpu"] = entry["util"]
         # DRM fdinfo carries GPU memory for AMD (and Intel); NVIDIA's driver
         # reports through NVML above instead.
-        own = [p for p in procs if self._owned(p["pid"])] if self.primary == "amd" else []
+        own = [p for p in procs if self._owned(p["pid"])] if self.primary in ("amd", "intel") else []
+        totals = {}
         for p in own:
             info = self.gpu_clients(p["pid"])
             if not info:
@@ -1012,13 +1181,15 @@ class Agent:
                 d = self.delta(("eng", p["pid"], p["_start"], engine), ns)
                 if d is not None and dt:
                     share = 100.0 * d / (dt * 1e9)
+                    totals[engine] = totals.get(engine, 0.0) + share
                     if share > 0.5:
                         p["engines"].append(engine)
-                    if engine == "gfx" or engine.startswith("gfx"):
+                    if engine.startswith("gfx") or engine == "render":
                         busiest = max(busiest, share)
             p["gpu"] = round(min(100.0, busiest), 1) if engines else None
         for key in [k for k in self.prev if k[0] == "eng" and k[1] not in live]:
             del self.prev[key]
+        self.engine_busy = {k: round(min(100.0, v), 1) for k, v in totals.items()}
 
         top = sorted(procs, key=lambda p: -p["cpu"])[:15]
         gpu_busy = [p for p in procs if p["gpu"]]
@@ -1049,9 +1220,12 @@ class Agent:
             gpu, throttling = self.tegra.sample(dt)
         elif self.primary == "nvidia":
             gpu, throttling = self.nvidia.sample(self.nvidia.handles[0], dt)
-        else:
-            gpu, throttling = self.gpu_block(metrics), self.throttling(metrics)
         procs, count = self.processes(dt, uptime)
+        if self.primary == "intel":
+            # Engine busy comes from our own processes, so they go first.
+            gpu, throttling = self.intel.sample(dt, self.engine_busy)
+        elif self.primary not in ("tegra", "nvidia"):
+            gpu, throttling = self.gpu_block(metrics), self.throttling(metrics)
         return {
             "type": "sample",
             "time": time.time(),

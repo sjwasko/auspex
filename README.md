@@ -88,6 +88,7 @@ renders the whole window, dialogs included, after a few samples and quits; add
 | AMD (APUs like Strix Halo, and Radeon cards) | sysfs, plus the SMU's `gpu_metrics` table on APUs | Unified-memory view, per-core power, NPU, throttle reasons |
 | NVIDIA (proprietary driver) | NVML (`libnvidia-ml.so.1`) through ctypes | Busy, clocks with maxima, VRAM, encode/decode, fan, P-state, PCIe, throttle reasons, and GPU memory and SM use for every process |
 | NVIDIA Jetson (JetPack, nvgpu) | sysfs: GPU load, devfreq clocks, INA3221 power rails, thermal zones, fan, cooling devices | Unified memory, power mode, rail power, video/JPEG/VIC engine wake time, thermal and overcurrent throttling |
+| Intel graphics (i915, xe) | sysfs: RC6 sleep residency, actual and requested clocks, throttle reasons; engine time from your own processes' DRM fdinfo | Busy as time awake, clocks, throttle reasons (12th gen and later), per-process GPU % and memory for your processes; CPU package temperature, since the iGPU has no sensor |
 
 On a machine with an NVIDIA card, halo watches that card. NVML is slow on
 some calls (throttle reasons take 16–33 ms), so the agent reads them every
@@ -95,7 +96,9 @@ other second and PCIe throughput every fifth; it costs about 4% of one core.
 Cards without a power sensor (the T400, for one) show their limit instead.
 A Jetson's GPU is read before NVML is tried, since NVML on a Jetson reports
 little. Its driver shows per-process GPU use and memory traffic only to root,
-so halo leaves those out and says so. Intel comes next.
+so halo leaves those out and says so. On Intel, the system-wide engine counters (the i915 perf PMU) and RAPL power
+need root, so halo shows engine time for your own processes and says power
+needs root.
 
 ## Limits
 
