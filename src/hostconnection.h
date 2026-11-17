@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
@@ -24,6 +25,12 @@ class HostConnection : public QObject {
     Q_PROPERTY(QVariantList gpuMemoryHistory READ gpuMemoryHistory NOTIFY sampleChanged)
     Q_PROPERTY(QVariantList powerHistory READ powerHistory NOTIFY sampleChanged)
     Q_PROPERTY(QVariantList npuHistory READ npuHistory NOTIFY sampleChanged)
+    // Every other series the detail pages graph, keyed by name (see
+    // HostConnection::handleLine), plus one history per CPU thread and the
+    // throttle reasons active at each sample.
+    Q_PROPERTY(QVariantMap histories READ histories NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList threadHistory READ threadHistory NOTIFY sampleChanged)
+    Q_PROPERTY(QVariantList throttleHistory READ throttleHistory NOTIFY sampleChanged)
 
 public:
     static constexpr int HistoryLength = 120;
@@ -44,6 +51,9 @@ public:
     QVariantList gpuMemoryHistory() const { return toList(m_gpuMemory); }
     QVariantList powerHistory() const { return toList(m_power); }
     QVariantList npuHistory() const { return toList(m_npu); }
+    QVariantMap histories() const;
+    QVariantList threadHistory() const;
+    QVariantList throttleHistory() const;
 
     // The program and arguments that start the agent for a host.
     static QStringList command(const QString &host, QString *program);
@@ -86,4 +96,7 @@ private:
     QVariantMap m_sample;
     qint64 m_lastUpdate = 0;
     QList<double> m_cpu, m_gpu, m_gpuMemory, m_power, m_npu;
+    QHash<QString, QList<double>> m_series;
+    QList<QList<double>> m_threads;
+    QList<QVariant> m_throttles;
 };

@@ -146,9 +146,32 @@ def cpu_groups():
     return groups
 
 
+def dpm_levels(gpu, name):
+    """The clock steps the driver can pick, e.g. [600, 1100, 2900]."""
+    return sorted({int(m) for m in re.findall(r"(\d+)\s*[Mm]hz", read(gpu + "/pp_dpm_" + name, ""))})
+
+
 def max_sclk(gpu):
-    clocks = [int(m) for m in re.findall(r"(\d+)\s*[Mm]hz", read(gpu + "/pp_dpm_sclk", ""))]
+    clocks = dpm_levels(gpu, "sclk")
     return max(clocks) if clocks else None
+
+
+def physical_cores(groups):
+    """One entry per physical core with its SMT threads and CCD. The SMU's
+    per-core arrays in gpu_metrics are indexed by this core id."""
+    cores = {}
+    for cpu in glob.glob("/sys/devices/system/cpu/cpu[0-9]*"):
+        n = int(cpu.rsplit("cpu", 1)[1])
+        core = read_int(cpu + "/topology/core_id")
+        if core is None:
+            continue
+        cores.setdefault(core, []).append(n)
+    out = []
+    for core in sorted(cores):
+        threads = sorted(cores[core])
+        ccd = next((i for i, g in enumerate(groups) if threads[0] in g), 0)
+        out.append({"id": core, "threads": threads, "ccd": ccd})
+    return out
 
 
 def root_disk():
@@ -185,6 +208,7 @@ class Agent:
         self.npu = next(iter(glob.glob("/sys/class/accel/accel*/device")), None)
         self.groups = cpu_groups()
         self.disk = root_disk()
+        self.cores = physical_cores(self.groups)
         self.prev = {}
         self.prev_time = None
 
@@ -207,6 +231,8 @@ class Agent:
             "cpu_max_mhz": (read_int("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq") or 0) // 1000 or None,
             "gpu_name": gpu_name,
             "gpu_max_mhz": max_sclk(self.gpu) if self.gpu else None,
+            "cores": physical_cores(self.groups),
+            "dpm": {name: dpm_levels(self.gpu, name) for name in ("sclk", "mclk", "fclk", "socclk")} if self.gpu else {},
             "npu": bool(self.npu),
             "interval": INTERVAL,
         }
@@ -217,8 +243,8 @@ class Agent:
         return None if old is None else value - old
 
     # -- CPU
-    def cpu(self, dt):
-        threads, total = [], None
+    def cpu(self, dt, metrics=None):
+        threads, total, split = [], None, None
         for line in (read("/proc/stat") or "").splitlines():
             if not line.startswith("cpu"):
                 break
@@ -233,6 +259,13 @@ class Agent:
                 util = round(100.0 * d_busy / (d_busy + d_idle), 1)
             if name == "cpu":
                 total = util
+                # user+nice, system, iowait, irq+softirq as shares of all time.
+                parts = {"user": fields[0] + fields[1], "system": fields[2], "iowait": fields[4],
+                         "irq": fields[5] + fields[6]}
+                deltas = {k: self.delta(("cpusplit", k), v) for k, v in parts.items()}
+                span = (d_busy or 0) + (d_idle or 0)
+                if span > 0 and None not in deltas.values():
+                    split = {k: round(100.0 * v / span, 1) for k, v in deltas.items()}
             else:
                 threads.append(util)
         freqs = [read_int("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq" % i) for i in range(len(threads))]
@@ -243,7 +276,29 @@ class Agent:
         loadavg = (read("/proc/loadavg") or "0 0 0 0/0").split()
         running, tasks = (loadavg[3].split("/") + ["0"])[:2]
         temp = read_int(self.cpu_hwmon + "/temp1_input") if self.cpu_hwmon else None
+        rates = {}
+        for line in (read("/proc/stat") or "").splitlines():
+            key, _, rest = line.partition(" ")
+            if key in ("ctxt", "intr"):
+                d = self.delta(("rate", key), int(rest.split()[0]))
+                rates[key] = round(d / dt) if d is not None and dt else None
+            elif key == "procs_blocked":
+                rates["blocked"] = int(rest)
+        core_mhz = core_power = core_active = None
+        if metrics:
+            n = len(self.cores) or 16
+            core_mhz = [valid(v) for v in list(metrics.current_coreclk)[:n]]
+            core_power = [round(v / 1000, 2) if valid(v) is not None else None for v in list(metrics.average_core_power)[:n]]
+            core_active = [valid(v) for v in list(metrics.average_core_c0_activity)[:n]]
         return {
+            "split": split,
+            "thread_mhz": [round(f / 1000) if f else None for f in freqs],
+            "ctxt_s": rates.get("ctxt"),
+            "intr_s": rates.get("intr"),
+            "blocked": rates.get("blocked"),
+            "core_mhz": core_mhz,
+            "core_w": core_power,
+            "core_c0": core_active,
             "util": total,
             "threads": threads,
             "ccd_mhz": ccd_mhz,
@@ -279,6 +334,18 @@ class Agent:
             out["media"] = valid(metrics.average_vcn_activity)
             out["dram_read_mbs"] = valid(metrics.average_dram_reads)
             out["dram_write_mbs"] = valid(metrics.average_dram_writes)
+            out["apu_w"] = round(metrics.average_apu_power / 1000, 1) if valid(metrics.average_apu_power, 0xFFFFFFFF) is not None else None
+            out["temp_gfx_c"] = round(metrics.temperature_gfx / 100, 1) if valid(metrics.temperature_gfx) else None
+            out["temp_soc_c"] = round(metrics.temperature_soc / 100, 1) if valid(metrics.temperature_soc) else None
+            out["clocks"] = {
+                "gfx": valid(metrics.average_gfxclk_frequency),
+                "uclk": valid(metrics.average_uclk_frequency),
+                "fclk": valid(metrics.average_fclk_frequency),
+                "soc": valid(metrics.average_socclk_frequency),
+                "vclk": valid(metrics.average_vclk_frequency),
+                "vpe": valid(metrics.average_vpeclk_frequency),
+                "ipu": valid(metrics.average_ipuclk_frequency),
+            }
         return out
 
     def npu_block(self, metrics):
@@ -292,7 +359,12 @@ class Agent:
             activity = max(columns) if columns else None
             power = valid(metrics.average_ipu_power)
             power = round(power / 1000, 1) if power is not None else None
-        return {"state": state, "awake": state == "D0", "activity": activity, "power_w": power}
+        columns = [valid(v) for v in metrics.average_ipu_activity] if metrics else None
+        return {"state": state, "awake": state == "D0", "activity": activity, "power_w": power,
+                "columns": columns,
+                "read_mbs": valid(metrics.average_ipu_reads) if metrics else None,
+                "write_mbs": valid(metrics.average_ipu_writes) if metrics else None,
+                "mhz": valid(metrics.average_ipuclk_frequency) if metrics else None}
 
     def throttling(self, metrics):
         if not metrics:
@@ -375,7 +447,7 @@ class Agent:
     def gpu_clients(self, pid):
         """Sums GPU memory and engine time over the DRM clients a process
         holds. fdinfo is only readable for our own processes without root."""
-        seen, mem, engines = set(), 0, {}
+        seen, mem, engines, split = set(), 0, {}, {"gtt": 0, "vram": 0}
         try:
             fds = os.listdir("/proc/%d/fd" % pid)
         except OSError:
@@ -395,11 +467,13 @@ class Agent:
             seen.add(client)
             for key in ("drm-memory-gtt", "drm-memory-vram"):
                 if key in fields:
-                    mem += int(fields[key].split()[0]) * 1024
+                    amount = int(fields[key].split()[0]) * 1024
+                    mem += amount
+                    split[key[11:]] += amount
             for key, value in fields.items():
                 if key.startswith("drm-engine-") and not key.startswith("drm-engine-capacity"):
                     engines[key[11:]] = engines.get(key[11:], 0) + int(value.split()[0])
-        return (mem, engines) if seen else None
+        return (mem, engines, split) if seen else None
 
     def processes(self, dt, uptime):
         procs = []
@@ -435,8 +509,10 @@ class Agent:
             info = self.gpu_clients(p["pid"])
             if not info:
                 continue
-            mem, engines = info
+            mem, engines, split = info
             p["gpu_mem"] = mem
+            p["gpu_gtt"] = split["gtt"]
+            p["gpu_vram"] = split["vram"]
             busiest = 0.0
             for engine, ns in engines.items():
                 d = self.delta(("eng", p["pid"], p["_start"], engine), ns)
@@ -477,7 +553,7 @@ class Agent:
             "type": "sample",
             "time": time.time(),
             "uptime": uptime,
-            "cpu": self.cpu(dt),
+            "cpu": self.cpu(dt, metrics),
             "gpu": self.gpu_block(metrics),
             "npu": self.npu_block(metrics),
             "throttling": self.throttling(metrics),

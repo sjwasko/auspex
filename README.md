@@ -27,6 +27,18 @@ What it shows that other monitors miss on these chips:
 - **CPU by CCD**: every thread's load, grouped by the L3 cache it shares.
 - **NPU and media engine** activity.
 
+Three pages, opened from the sidebar, with `O`/`C`/`G`, or by clicking the
+CPU and GPU cards:
+
+- **Overview**: the whole machine at a glance.
+- **CPU**: a card per physical core, grouped by CCD, with each core's clock,
+  power and C0 residency and a graph for each of its two threads; plus the
+  user/system/I/O-wait split, context switches, interrupts and temperature.
+- **GPU**: busy, shader clock, power and memory-traffic graphs; every clock
+  domain with the steps the driver can pick; seconds spent in each throttle
+  state; per-column NPU activity; and GPU memory per process, GTT and VRAM
+  separately.
+
 ## Use
 
 ```sh
@@ -41,6 +53,9 @@ comments allowed) and falls back to `localhost`.
 
 | Key     | Action                       |
 |---------|------------------------------|
+| `O` `C` `G` | Overview, CPU or GPU page |
+| `Tab`   | Next page                    |
+| `Esc`   | Back to the overview         |
 | `1`–`9` | Show host 1 to 9             |
 | `J`/`K` | Next / previous host         |
 | `Space` | Pause or resume the numbers  |
@@ -58,7 +73,8 @@ bin/install    # makepkg -fsi: installs halo and its launcher entry
 ```
 
 `HALO_SCREENSHOT=out.png [HALO_SCREENSHOT_SIZE=944x504] build/halo host`
-renders the window offscreen after a few samples and quits.
+renders the window offscreen after a few samples and quits; add
+`HALO_PAGE=cpu` or `gpu` to render a detail page.
 
 ## Limits
 

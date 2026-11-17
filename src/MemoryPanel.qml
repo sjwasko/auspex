@@ -101,7 +101,7 @@ Panel {
                     Layout.preferredHeight: 30
                     values: root.host ? root.host.gpuMemoryHistory : []
                     // Scaled to recent use, so a 3 GiB job is visible against a 110 GiB pool.
-                    maximum: Math.max(1, Math.max.apply(null, values.length ? values : [0]) * 1.25)
+                    maximum: Math.max(1, Math.max.apply(null, root.host && root.host.gpuMemoryHistory.length ? root.host.gpuMemoryHistory : [0]) * 1.25)
                     color: S.gpu
                 }
             }

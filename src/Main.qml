@@ -23,6 +23,13 @@ ApplicationWindow {
     readonly property var sample: host ? host.sample : ({})
     readonly property bool hasData: host && host.sample && host.sample.cpu !== undefined
     property bool helpVisible: false
+    property string page: startPage
+    readonly property var pages: [
+        { id: "overview", label: qsTr("Overview"), key: "O" },
+        { id: "cpu", label: qsTr("CPU"), key: "C" },
+        { id: "gpu", label: qsTr("GPU"), key: "G" }
+    ]
+
     property real now: Date.now()
 
     Timer { interval: 1000; running: true; repeat: true; onTriggered: win.now = Date.now() }
@@ -41,7 +48,17 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
+    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; onActivated: if (win.helpVisible) win.helpVisible = false; else win.page = "overview" }
+    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; onActivated: win.page = "overview" }
+    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; onActivated: win.page = "cpu" }
+    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; onActivated: win.page = "gpu" }
+    Shortcut {
+        sequence: "Tab"; context: Qt.ApplicationShortcut
+        onActivated: {
+            var ids = win.pages.map(function (p) { return p.id })
+            win.page = ids[(ids.indexOf(win.page) + 1) % ids.length]
+        }
+    }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
     Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; onActivated: if (win.host) win.host.paused = !win.host.paused }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; onActivated: if (win.host) win.host.reconnect() }
@@ -107,7 +124,39 @@ ApplicationWindow {
                         Text { text: "halo"; color: S.text; font.pixelSize: 20; font.weight: Font.Bold; font.letterSpacing: 1 }
                     }
 
-                    Text { text: qsTr("Hosts"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2 }
+                    Text { text: qsTr("Views"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2 }
+                    Repeater {
+                        model: win.pages
+                        delegate: Rectangle {
+                            id: pageRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 32
+                            radius: Math.min(6, theme.radius)
+                            color: win.page === modelData.id ? Qt.rgba(1, 1, 1, 0.06) : pageHover.hovered ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
+                            HoverHandler { id: pageHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: win.page = pageRow.modelData.id }
+                            Rectangle {
+                                visible: win.page === pageRow.modelData.id
+                                width: 3; height: 16; radius: 1.5
+                                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                                color: theme.accent
+                            }
+                            RowLayout {
+                                anchors { fill: parent; leftMargin: 12; rightMargin: 10 }
+                                Text {
+                                    text: pageRow.modelData.label
+                                    color: win.page === pageRow.modelData.id ? S.text : S.dim
+                                    font.pixelSize: 13
+                                    font.weight: win.page === pageRow.modelData.id ? Font.DemiBold : Font.Normal
+                                    Layout.fillWidth: true
+                                }
+                                Text { text: pageRow.modelData.key; color: S.faint; font.pixelSize: 11 }
+                            }
+                        }
+                    }
+
+                    Text { text: qsTr("Hosts"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2; Layout.topMargin: 16 }
                     Repeater {
                         model: backend.hosts
                         delegate: Rectangle {
@@ -192,7 +241,7 @@ ApplicationWindow {
                     spacing: 14
                     ColumnLayout {
                         spacing: 1
-                        Text { text: qsTr("Overview"); color: S.text; font.pixelSize: 22; font.weight: Font.DemiBold }
+                        Text { text: win.page === "cpu" ? qsTr("CPU") : win.page === "gpu" ? qsTr("GPU") : qsTr("Overview"); color: S.text; font.pixelSize: 22; font.weight: Font.DemiBold }
                         Text {
                             text: win.host && win.host.hello.cpu_model
                                   ? [win.host.hello.host, win.host.hello.cpu_model, win.host.hello.npu ? qsTr("NPU") : ""].filter(function (s) { return s }).join("  ·  ")
@@ -226,7 +275,7 @@ ApplicationWindow {
                 // the page scrolls rather than squeezing panels shut.
                 Flickable {
                     id: scroller
-                    visible: win.hasData
+                    visible: win.hasData && win.page === "overview"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
@@ -246,6 +295,8 @@ ApplicationWindow {
 
                     CpuPanel {
                         host: win.host
+                        drillable: true
+                        onOpened: win.page = "cpu"
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         Layout.preferredHeight: 310
@@ -253,6 +304,8 @@ ApplicationWindow {
                     }
                     GpuPanel {
                         host: win.host
+                        drillable: true
+                        onOpened: win.page = "gpu"
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         Layout.preferredHeight: 310
@@ -281,6 +334,19 @@ ApplicationWindow {
                         Layout.minimumHeight: 230
                     }
                 }
+                }
+
+                CpuDetails {
+                    visible: win.hasData && win.page === "cpu"
+                    host: win.host
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+                GpuDetails {
+                    visible: win.hasData && win.page === "gpu"
+                    host: win.host
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                 }
 
                 // Shown until the first sample arrives, and after a failure.
@@ -364,6 +430,9 @@ ApplicationWindow {
                     Text { text: qsTr("Keyboard shortcuts"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold; Layout.bottomMargin: 6 }
                     Repeater {
                         model: [
+                            ["O C G", qsTr("Overview, CPU or GPU page")],
+                            ["Tab", qsTr("Next page")],
+                            ["Esc", qsTr("Back to the overview")],
                             ["1 – 9", qsTr("Show host 1 to 9")],
                             ["J / K", qsTr("Next / previous host")],
                             ["Space", qsTr("Pause or resume the numbers")],

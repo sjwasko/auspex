@@ -1,0 +1,80 @@
+import QtQuick
+import QtQuick.Layouts
+import Halo
+import "Style.js" as S
+import "Format.js" as F
+
+// One physical core: its clock and power from the SMU, and a small graph
+// for each of its two SMT threads.
+Rectangle {
+    id: card
+    property var core          // {id, threads: [a, b], ccd}
+    property var cpu           // sample.cpu
+    property var threadHistory // host.threadHistory
+
+    readonly property var mhz: cpu.core_mhz ? cpu.core_mhz[core.id] : (cpu.thread_mhz ? cpu.thread_mhz[core.threads[0]] : null)
+    readonly property var watts: cpu.core_w ? cpu.core_w[core.id] : null
+    readonly property var active: cpu.core_c0 ? cpu.core_c0[core.id] : null
+
+    color: S.panelRaised
+    border.color: S.border
+    radius: Math.min(6, theme.radius)
+    implicitHeight: 128
+
+    ColumnLayout {
+        anchors { fill: parent; margins: 10 }
+        spacing: 6
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Text { text: qsTr("Core %1").arg(card.core.id); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold }
+            Item { Layout.fillWidth: true }
+            Text { text: F.mhz(card.mhz); color: S.cpu; font.pixelSize: 12; font.weight: Font.DemiBold }
+        }
+
+        Repeater {
+            model: card.core.threads
+            delegate: RowLayout {
+                required property var modelData
+                readonly property var util: card.cpu.threads ? card.cpu.threads[modelData] : null
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 6
+                Text { text: "T" + modelData; color: S.faint; font.pixelSize: 10; Layout.preferredWidth: 22 }
+                Graph {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    capacity: 60
+                    showGrid: false
+                    values: card.threadHistory && card.threadHistory[modelData] ? card.threadHistory[modelData] : []
+                    color: S.heat(util)
+                }
+                Text {
+                    text: F.pct(util)
+                    color: S.text; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                    Layout.preferredWidth: 34
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Text { text: F.watts(card.watts); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 46 }
+            // C0 is the share of time the core was awake and executing.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 4
+                radius: 2
+                color: S.track
+                Rectangle {
+                    width: parent.width * Math.min(1, (card.active || 0) / 100)
+                    height: parent.height; radius: 2; color: S.cpu
+                }
+            }
+            Text { text: card.active === null || card.active === undefined ? "" : qsTr("C0 %1").arg(F.pct(card.active)); color: S.faint; font.pixelSize: 10 }
+        }
+    }
+}

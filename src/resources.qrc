@@ -9,6 +9,9 @@
         <file alias="MemoryPanel.qml">MemoryPanel.qml</file>
         <file alias="SmallPanels.qml">SmallPanels.qml</file>
         <file alias="ProcessTable.qml">ProcessTable.qml</file>
+        <file alias="CoreCard.qml">CoreCard.qml</file>
+        <file alias="CpuDetails.qml">CpuDetails.qml</file>
+        <file alias="GpuDetails.qml">GpuDetails.qml</file>
         <file alias="Style.js">Style.js</file>
         <file alias="Format.js">Format.js</file>
         <file alias="agent/halo-agent.py">agent/halo-agent.py</file>

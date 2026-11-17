@@ -9,6 +9,9 @@ Rectangle {
     property string value
     property color valueColor: S.text
     property string note
+    // Set to make the whole card open a detail page.
+    property bool drillable: false
+    signal opened()
     default property alias content: body.data
 
     color: S.panel
@@ -38,6 +41,16 @@ Rectangle {
         font.pixelSize: 18
         font.weight: Font.DemiBold
     }
+    Text {
+        visible: panel.drillable
+        anchors { right: valueText.left; baseline: titleText.baseline; rightMargin: 12 }
+        text: qsTr("Details ›")
+        color: drillHover.hovered ? theme.accent : S.faint
+        font.pixelSize: 11
+    }
+    HoverHandler { id: drillHover; enabled: panel.drillable; cursorShape: Qt.PointingHandCursor }
+    TapHandler { enabled: panel.drillable; onTapped: panel.opened() }
+
     Item {
         id: body
         clip: true

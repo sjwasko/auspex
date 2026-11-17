@@ -147,6 +147,35 @@ void HostConnection::handleLine(const QByteArray &line) {
     push(m_gpuMemory, (memory.value("gtt_used").toDouble() + memory.value("vram_used").toDouble()) / (1024.0 * 1024 * 1024));
     push(m_power, gpu.value("socket_w").toDouble());
     push(m_npu, npu.value("activity").toDouble());
+
+    auto series = [this](const QString &key, const QVariant &value) {
+        // A missing reading is NaN, which the graph leaves as a gap.
+        push(m_series[key], value.isNull() || !value.isValid() ? qQNaN() : value.toDouble());
+    };
+    const QVariantMap split = cpu.value("split").toMap();
+    double coresPower = 0;
+    for (const QVariant &w : cpu.value("core_w").toList())
+        coresPower += w.toDouble();
+    series("cpuSystem", split.value("system"));
+    series("cpuIowait", split.value("iowait"));
+    series("cpuTemp", cpu.value("temp_c"));
+    series("coresPower", cpu.value("core_w").toList().isEmpty() ? QVariant() : QVariant(coresPower));
+    series("gpuClock", gpu.value("mhz"));
+    series("gpuTemp", gpu.value("temp_c"));
+    series("gfxPower", gpu.value("gfx_w"));
+    series("media", gpu.value("media"));
+    series("dramRead", gpu.value("dram_read_mbs"));
+    series("dramWrite", gpu.value("dram_write_mbs"));
+
+    const QVariantList threads = cpu.value("threads").toList();
+    while (m_threads.size() < threads.size())
+        m_threads.append(QList<double>());
+    for (int i = 0; i < threads.size(); ++i)
+        push(m_threads[i], threads.at(i).toDouble());
+
+    m_throttles.append(object.value("throttling").toList());
+    while (m_throttles.size() > HistoryLength)
+        m_throttles.removeFirst();
     if (!m_paused)
         m_sample = object;
     emit sampleChanged();
@@ -180,6 +209,24 @@ void HostConnection::push(QList<double> &history, double value) {
     history.append(value);
     while (history.size() > HistoryLength)
         history.removeFirst();
+}
+
+QVariantMap HostConnection::histories() const {
+    QVariantMap map;
+    for (auto it = m_series.begin(); it != m_series.end(); ++it)
+        map.insert(it.key(), toList(it.value()));
+    return map;
+}
+
+QVariantList HostConnection::threadHistory() const {
+    QVariantList list;
+    for (const auto &thread : m_threads)
+        list.append(QVariant(toList(thread)));
+    return list;
+}
+
+QVariantList HostConnection::throttleHistory() const {
+    return m_throttles;
 }
 
 QVariantList HostConnection::toList(const QList<double> &history) {

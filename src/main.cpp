@@ -75,6 +75,7 @@ int main(int argc, char *argv[]) {
     // quits; used for the README and for checking layout offscreen.
     engine.rootContext()->setContextProperty("screenshotPath", qEnvironmentVariable("HALO_SCREENSHOT"));
     engine.rootContext()->setContextProperty("screenshotSize", qEnvironmentVariable("HALO_SCREENSHOT_SIZE"));
+    engine.rootContext()->setContextProperty("startPage", qEnvironmentVariable("HALO_PAGE", "overview"));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
