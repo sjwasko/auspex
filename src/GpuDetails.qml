@@ -40,6 +40,7 @@ Flickable {
     readonly property var gpuProcs: (sample.processes || []).filter(function (p) { return p.gpu_mem || p.gpu })
                                       .sort(function (a, b) { return (b.gpu_mem || 0) - (a.gpu_mem || 0) || (b.gpu || 0) - (a.gpu || 0) })
     readonly property bool hasPower: gpu.power_w !== null && gpu.power_w !== undefined
+    readonly property bool hasClock: gpu.mhz !== null && gpu.mhz !== undefined
     readonly property real powerScale: tegra ? Math.max(10, (gpu.cap_w || 25) * 1.2)
                                      : unified ? Math.max(140, gpu.cap_w || 0) : Math.max(10, (gpu.cap_w || 100) * 1.1)
 
@@ -103,9 +104,11 @@ Flickable {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
                 spacing: 34
                 Stat { label: qsTr("Busy"); value: F.pct(root.gpu.busy); color: S.gpu }
-                Stat { visible: !root.apple; label: qsTr("Shader clock"); value: F.mhz(root.gpu.mhz) }
+                Stat { visible: !root.apple || root.hasClock; label: qsTr("Shader clock"); value: F.mhz(root.gpu.mhz) }
                 Stat { visible: root.apple; label: qsTr("Renderer · tiler"); value: qsTr("%1 · %2").arg(F.pct(root.gpu.renderer)).arg(F.pct(root.gpu.tiler)) }
-                Stat { visible: root.apple; label: qsTr("Clock · power · temperature"); value: qsTr("need root on macOS"); color: S.dim }
+                Stat { visible: root.apple && !root.hasPower; label: qsTr("Clock · power"); value: qsTr("need root on macOS"); color: S.dim }
+                Stat { visible: root.apple && !!root.gpu.thermal_pressure; label: qsTr("Thermal pressure"); value: root.gpu.thermal_pressure || "—"; color: root.gpu.thermal_pressure && root.gpu.thermal_pressure !== "Nominal" ? S.warn : S.text }
+                Stat { visible: root.apple && root.gpu.ane_w !== null && root.gpu.ane_w !== undefined; label: qsTr("Neural Engine power"); value: F.watts(root.gpu.ane_w) }
                 Stat {
                     visible: root.amd
                     label: qsTr("Edge · graphics · SoC")
@@ -148,8 +151,8 @@ Flickable {
                     }
                 }
                 Stat {
-                    visible: !root.tegra && !root.intel && !root.apple
-                    label: root.unified ? qsTr("Whole chip") : qsTr("Board power")
+                    visible: !root.tegra && (!root.intel && !root.apple || root.hasPower)
+                    label: root.intel ? qsTr("Package") : root.unified ? qsTr("Whole chip") : qsTr("Board power")
                     value: root.hasPower ? (root.gpu.cap_w ? qsTr("%1 / %2").arg(F.watts(root.gpu.power_w)).arg(F.watts(root.gpu.cap_w)) : F.watts(root.gpu.power_w))
                                          : qsTr("no sensor")
                 }
@@ -246,7 +249,7 @@ Flickable {
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
                 title: qsTr("Power")
-                note: root.intel || root.apple ? qsTr("needs root") : root.tegra ? qsTr("whole module, with the CPU · GPU · CV rail as the line")
+                note: (root.intel || root.apple) && !root.hasPower ? qsTr("needs root") : root.intel ? qsTr("package, with graphics as the line") : root.tegra ? qsTr("whole module, with the CPU · GPU · CV rail as the line")
                     : root.unified ? qsTr("whole chip, with graphics as the line") : qsTr("GPU board")
                 value: root.hasPower ? F.watts(root.gpu.power_w) : "—"
                 Graph {

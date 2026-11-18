@@ -21,7 +21,7 @@ RowLayout {
     readonly property bool intel: info.vendor === "intel"
     readonly property bool apple: info.vendor === "apple"
     // Intel's RAPL and macOS's powermetrics are root-only.
-    readonly property bool powerNeedsRoot: intel || apple
+    readonly property bool powerNeedsRoot: (intel || apple) && (gpu.power_w === null || gpu.power_w === undefined)
     // A Jetson draws tens of watts, not the 120 W of a Strix Halo.
     readonly property real powerScale: tegra ? Math.max(10, (gpu.cap_w || 25) * 1.2)
                                      : unified ? Math.max(140, gpu.cap_w || 0) : Math.max(10, (gpu.cap_w || 100) * 1.1)

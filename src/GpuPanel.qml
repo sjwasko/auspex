@@ -50,7 +50,7 @@ Panel {
         }
 
         Meter {
-            visible: !root.apple
+            visible: !root.apple || root.gpu.mhz !== null && root.gpu.mhz !== undefined
             label: qsTr("Shader clock")
             value: root.hello.gpu_max_mhz ? qsTr("%1 / %2").arg(F.num(root.gpu.mhz)).arg(F.mhz(root.hello.gpu_max_mhz)) : F.mhz(root.gpu.mhz)
             fraction: root.hello.gpu_max_mhz ? (root.gpu.mhz || 0) / root.hello.gpu_max_mhz : -1
@@ -105,11 +105,19 @@ Panel {
             fraction: root.mem.total ? (root.mem.gtt_used || 0) / root.mem.total : 0
             color: S.vram
         }
+        // Root only (powermetrics): right-click the host to watch as root.
         Meter {
-            visible: root.apple
-            label: qsTr("Clock · power · temperature")
+            visible: root.apple && (root.gpu.power_w === null || root.gpu.power_w === undefined)
+            label: qsTr("Clock · power")
             value: qsTr("need root on macOS")
             fraction: -1
+            color: S.gpu
+        }
+        Meter {
+            visible: root.apple && root.gpu.power_w !== null && root.gpu.power_w !== undefined
+            label: qsTr("GPU · chip power")
+            value: qsTr("%1 · %2").arg(F.watts(root.gpu.gfx_w)).arg(F.watts(root.gpu.power_w))
+            fraction: root.gpu.power_w ? (root.gpu.gfx_w || 0) / root.gpu.power_w : -1
             color: S.gpu
         }
         Meter {
@@ -128,6 +136,13 @@ Panel {
         }
         // Intel's engine time is read from our own processes' DRM fdinfo;
         // the system-wide counters need root.
+        Meter {
+            visible: root.intel && root.gpu.power_w !== null && root.gpu.power_w !== undefined
+            label: qsTr("Graphics · package")
+            value: qsTr("%1 · %2").arg(F.watts(root.gpu.gfx_w)).arg(F.watts(root.gpu.power_w))
+            fraction: root.gpu.power_w ? (root.gpu.gfx_w || 0) / root.gpu.power_w : -1
+            color: S.gpu
+        }
         Meter {
             visible: root.intel
             label: qsTr("Render (yours)")

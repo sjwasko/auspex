@@ -40,35 +40,37 @@ ApplicationWindow {
     Component.onCompleted: {
         var size = screenshotSize.split("x")
         if (size.length === 2) { win.minimumWidth = 0; win.minimumHeight = 0; win.width = +size[0]; win.height = +size[1] }
+        if (startDialog === "add") addDialog.openFresh()
+        else if (startDialog === "elevate" && backend.current) elevateDialog.openFor(backend.current)
     }
 
-    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: if (win.helpVisible) win.helpVisible = false; else win.page = "overview" }
-    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "overview" }
-    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "cpu" }
-    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "gpu" }
-    Shortcut { sequence: "H"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: win.page = "history" }
+    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: if (win.helpVisible) win.helpVisible = false; else win.page = "overview" }
+    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: win.page = "overview" }
+    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: win.page = "cpu" }
+    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: win.page = "gpu" }
+    Shortcut { sequence: "H"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: win.page = "history" }
     // On the history page: range, zoom, pan and export.
-    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.setRange(historyView.rangeIndex - 1) }
-    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.setRange(historyView.rangeIndex + 1) }
-    Shortcut { sequence: "Backspace"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.zoomOut() }
-    Shortcut { sequence: "Left"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.pan(-1) }
-    Shortcut { sequence: "Right"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.pan(1) }
-    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible; onActivated: historyView.exportCsv() }
+    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible && !elevateDialog.visible; onActivated: historyView.setRange(historyView.rangeIndex - 1) }
+    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible && !elevateDialog.visible; onActivated: historyView.setRange(historyView.rangeIndex + 1) }
+    Shortcut { sequence: "Backspace"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible && !elevateDialog.visible; onActivated: historyView.zoomOut() }
+    Shortcut { sequence: "Left"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible && !elevateDialog.visible; onActivated: historyView.pan(-1) }
+    Shortcut { sequence: "Right"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible && !elevateDialog.visible; onActivated: historyView.pan(1) }
+    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && !addDialog.visible && !elevateDialog.visible; onActivated: historyView.exportCsv() }
     Shortcut {
         sequence: "Tab"; context: Qt.ApplicationShortcut
-        enabled: !addDialog.visible
+        enabled: !addDialog.visible && !elevateDialog.visible
         onActivated: {
             var ids = win.pages.map(function (p) { return p.id })
             win.page = ids[(ids.indexOf(win.page) + 1) % ids.length]
         }
     }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: if (win.host) win.host.paused = !win.host.paused }
-    Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: if (win.host) win.host.reconnect() }
-    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: processes.cycleSort() }
-    Shortcut { sequence: "J"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: backend.currentIndex = (backend.currentIndex + 1) % backend.hosts.length }
-    Shortcut { sequence: "K"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: backend.currentIndex = (backend.currentIndex + backend.hosts.length - 1) % backend.hosts.length }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: Qt.quit() }
+    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: if (win.host) win.host.paused = !win.host.paused }
+    Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: if (win.host) win.host.reconnect() }
+    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: processes.cycleSort() }
+    Shortcut { sequence: "J"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: backend.currentIndex = (backend.currentIndex + 1) % backend.hosts.length }
+    Shortcut { sequence: "K"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible; onActivated: backend.currentIndex = (backend.currentIndex + backend.hosts.length - 1) % backend.hosts.length }
     // Ctrl+1–9 picks a host (Qt maps Ctrl to Cmd on macOS). Super+1–9 is
     // registered too, but Hyprland on Omarchy keeps Super+number for
     // workspaces, so it only reaches auspex on desktops that leave it free.
@@ -183,6 +185,11 @@ ApplicationWindow {
                             border.color: backend.currentIndex === index ? theme.accent : "transparent"
                             HoverHandler { id: hover }
                             TapHandler { onTapped: backend.currentIndex = hostRow.index }
+                            // Right-click: watch this host as root, or stop.
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: function (point) { hostMenu.popup(); hostMenu.target = hostRow.modelData }
+                            }
                             RowLayout {
                                 anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
                                 spacing: 10
@@ -190,7 +197,18 @@ ApplicationWindow {
                                 ColumnLayout {
                                     spacing: 0
                                     Layout.fillWidth: true
-                                    PlainText { text: hostRow.modelData.name; color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    RowLayout {
+                                        spacing: 6
+                                        Layout.fillWidth: true
+                                        PlainText { text: hostRow.modelData.name; color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+                                        Rectangle {
+                                            visible: hostRow.modelData.elevated
+                                            implicitWidth: rootTag.implicitWidth + 8; implicitHeight: 15
+                                            radius: Math.min(3, theme.radius)
+                                            color: "transparent"; border.color: S.warn
+                                            PlainText { id: rootTag; anchors.centerIn: parent; text: qsTr("root"); color: S.warn; font.pixelSize: 10 }
+                                        }
+                                    }
                                     PlainText {
                                         text: hostRow.modelData.status === "live" && hostRow.modelData.sample.cpu
                                               ? qsTr("CPU %1 · GPU %2").arg(F.pct(hostRow.modelData.sample.cpu.util)).arg(F.pct(hostRow.modelData.sample.gpu ? hostRow.modelData.sample.gpu.busy : null))
@@ -475,6 +493,104 @@ ApplicationWindow {
         }
 
         // ---------------------------------------------------- add host
+        Menu {
+            id: hostMenu
+            property var target: null
+            Material.theme: Material.Dark
+            Material.accent: theme.accent
+            MenuItem {
+                text: hostMenu.target && hostMenu.target.elevated ? qsTr("Stop watching as root") : qsTr("Watch as root…")
+                onTriggered: {
+                    if (hostMenu.target.elevated) hostMenu.target.dropElevation()
+                    else elevateDialog.openFor(hostMenu.target)
+                }
+            }
+            MenuItem {
+                text: qsTr("Reconnect")
+                onTriggered: hostMenu.target.reconnect()
+            }
+        }
+
+        // The sudo password for one host. It goes to sudo over the same ssh
+        // connection and is kept in memory for this session only.
+        Dialog {
+            id: elevateDialog
+            property var target: null
+            anchors.centerIn: parent
+            width: 480
+            modal: true
+            title: target ? qsTr("Watch %1 as root").arg(target.name) : ""
+            Material.theme: Material.Dark
+            Material.accent: theme.accent
+            Material.background: S.panelRaised
+            background: Rectangle { color: S.panelRaised; border.color: S.border; radius: theme.radius }
+            header: PlainText {
+                text: elevateDialog.title
+                color: S.text; font.pixelSize: 18; font.weight: Font.DemiBold
+                leftPadding: 24; topPadding: 20; bottomPadding: 6
+            }
+            function openFor(host) {
+                target = host
+                passwordField.text = ""
+                open()
+                passwordField.forceActiveFocus()
+            }
+            function submit() {
+                if (!target || passwordField.text === "") return
+                target.elevate(passwordField.text)
+                passwordField.text = ""
+            }
+            // Closes once sudo accepts; stays open with the reason if not.
+            Connections {
+                target: elevateDialog.target
+                function onElevationChanged() {
+                    if (elevateDialog.visible && elevateDialog.target.elevated) elevateDialog.close()
+                }
+            }
+            onClosed: passwordField.text = ""
+            ColumnLayout {
+                width: parent.width
+                spacing: 10
+                TextField {
+                    id: passwordField
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    placeholderText: qsTr("sudo password on this host")
+                    enabled: !(elevateDialog.target && elevateDialog.target.elevating)
+                    onAccepted: elevateDialog.submit()
+                }
+                PlainText {
+                    Layout.fillWidth: true
+                    visible: elevateDialog.target && elevateDialog.target.elevating
+                    text: qsTr("Checking with sudo…")
+                    color: S.dim; font.pixelSize: 12
+                }
+                PlainText {
+                    Layout.fillWidth: true
+                    visible: elevateDialog.target && !elevateDialog.target.elevating && elevateDialog.target.elevationError !== ""
+                    text: elevateDialog.target ? elevateDialog.target.elevationError : ""
+                    color: S.bad; font.pixelSize: 12; wrapMode: Text.Wrap
+                }
+                PlainText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: S.dim; font.pixelSize: 12
+                    text: qsTr("The agent runs through sudo, which opens what only root can read: power and clocks on a Mac (powermetrics), Intel's RAPL power, and every user's GPU use. The password goes to sudo over this host's ssh connection, is kept in memory until you quit or stop, and is never saved. A wrong password counts as one failed sudo attempt.")
+                }
+            }
+            footer: DialogButtonBox {
+                Material.background: "transparent"
+                Button { text: qsTr("Cancel"); flat: true; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+                Button {
+                    text: qsTr("Watch as root")
+                    highlighted: true
+                    enabled: passwordField.text !== "" && !(elevateDialog.target && elevateDialog.target.elevating)
+                    DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                    onClicked: elevateDialog.submit()
+                }
+            }
+        }
+
         Dialog {
             id: addDialog
             anchors.centerIn: parent

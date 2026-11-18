@@ -18,10 +18,40 @@ HostConnection::HostConnection(const QString &name, QObject *parent)
     connect(&m_process, &QProcess::started, this, [this] {
         // The agent travels on stdin, so the watched machine needs nothing
         // installed: python3 reads the script to EOF, then runs it.
+        if (!m_secret.isEmpty())
+            m_process.write(m_secret + "\n" + AgentMarker + "\n");
         m_process.write(agentScript());
         m_process.closeWriteChannel();
     });
     connect(&m_process, &QProcess::finished, this, &HostConnection::processEnded);
+    // The password check: one line on stdin, then the answer is the exit code.
+    connect(&m_sudoCheck, &QProcess::started, this, [this] {
+        m_sudoCheck.write(m_secret + "\n");
+        m_sudoCheck.closeWriteChannel();
+    });
+    connect(&m_sudoCheck, &QProcess::finished, this, [this](int code, QProcess::ExitStatus how) {
+        const bool stopped = m_stopping;
+        m_elevating = false;
+        if (code != 0 || how != QProcess::NormalExit) {
+            QString why = QString::fromUtf8(m_sudoCheck.readAllStandardError()).trimmed().section('\n', -1).trimmed();
+            m_elevationError = why.isEmpty() || why.contains("incorrect password") || why.contains("Sorry")
+                                   ? tr("sudo on %1 didn't accept that password.").arg(m_name)
+                                   : tr("sudo on %1 said: %2").arg(m_name, why.left(200));
+            wipeSecret();
+        }
+        emit elevationChanged();
+        if (!stopped)
+            startAgent();
+    });
+    connect(&m_sudoCheck, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart)
+            return;
+        m_elevating = false;
+        m_elevationError = tr("Could not run %1.").arg(m_sudoCheck.program());
+        wipeSecret();
+        emit elevationChanged();
+        startAgent();
+    });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart)
             processEnded();
@@ -34,12 +64,15 @@ HostConnection::HostConnection(const QString &name, QObject *parent)
 }
 
 HostConnection::~HostConnection() {
+    wipeSecret();
     stop();
 }
 
 bool HostConnection::isLocal(const QString &host) {
     return host == "localhost" || host == "local" || host == "127.0.0.1";
 }
+
+static QStringList sshArguments(const QString &host, const QString &remote);
 
 QStringList HostConnection::command(const QString &host, QString *program) {
     if (isLocal(host)) {
@@ -52,9 +85,82 @@ QStringList HostConnection::command(const QString &host, QString *program) {
     // BatchMode: a password prompt would hang invisibly, so fail instead and
     // show why. ServerAlive notices a dead link within ~30 seconds.
     *program = "ssh";
+    return sshArguments(host, "exec python3 -I -u -");
+}
+
+// Runs as `python3 -c`, so stdin is free for sudo's password. It skips to
+// the marker, so the password line is dropped even when sudo didn't need it
+// (a cached timestamp or NOPASSWD) and left it on stdin. Written without $,
+// backquotes or double quotes, so any login shell passes it through intact.
+QString HostConnection::loader() {
+    return QString("import sys;d=sys.stdin.buffer.read();i=d.find(b'%1'+bytes([10]));"
+                   "i>=0 or sys.exit('auspex: no agent after the password');"
+                   "exec(compile(d[i:],'auspex-agent','exec'))").arg(AgentMarker);
+}
+
+static QStringList sshArguments(const QString &host, const QString &remote) {
     return {"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
             "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
-            "--", host, "exec python3 -I -u -"};
+            "--", host, remote};
+}
+
+QStringList HostConnection::elevatedCommand(const QString &host, QString *program) {
+    // -p "" keeps sudo's prompt out of the error line the window shows.
+    const QStringList sudo = {"-S", "-p", "", "python3", "-I", "-u", "-c", loader()};
+    if (isLocal(host)) {
+        *program = "sudo";
+        return sudo;
+    }
+    *program = "ssh";
+    return sshArguments(host, "exec sudo -S -p \"\" python3 -I -u -c \"" + loader() + "\"");
+}
+
+QStringList HostConnection::sudoCheckCommand(const QString &host, QString *program) {
+    // -k ignores a cached timestamp, so the password itself is checked.
+    if (isLocal(host)) {
+        *program = "sudo";
+        return {"-S", "-k", "-p", "", "-v"};
+    }
+    *program = "ssh";
+    return sshArguments(host, "exec sudo -S -k -p \"\" -v");
+}
+
+void HostConnection::elevate(const QString &password) {
+    if (password.isEmpty() || password.contains('\n') || password.contains('\r')) {
+        m_elevationError = tr("Enter the sudo password for this host.");
+        emit elevationChanged();
+        return;
+    }
+    wipeSecret();
+    m_secret = password.toUtf8();
+    m_elevationError.clear();
+    stop();
+    m_retryDelay = 2;
+    start();
+}
+
+void HostConnection::dropElevation() {
+    if (m_secret.isEmpty() && !m_elevating)
+        return;
+    wipeSecret();
+    m_elevating = false;
+    emit elevationChanged();
+    reconnect();
+}
+
+void HostConnection::wipeSecret() {
+    // Best effort: overwrite the bytes before letting the buffer go.
+    m_secret.fill('\0');
+    m_secret.clear();
+}
+
+void HostConnection::startSudoCheck() {
+    m_elevating = true;
+    emit elevationChanged();
+    setStatus("connecting");
+    QString program;
+    const QStringList arguments = sudoCheckCommand(m_name, &program);
+    m_sudoCheck.start(program, arguments);
 }
 
 QByteArray HostConnection::agentScript() {
@@ -63,20 +169,36 @@ QByteArray HostConnection::agentScript() {
 }
 
 void HostConnection::start() {
-    if (m_process.state() != QProcess::NotRunning)
+    if (m_process.state() != QProcess::NotRunning || m_sudoCheck.state() != QProcess::NotRunning)
         return;
     m_stopping = false;
+    // An elevated reconnect checks the password again first: if it has
+    // changed since, sudo refuses it once instead of three times.
+    if (!m_secret.isEmpty() && !m_elevating) {
+        startSudoCheck();
+        return;
+    }
+    startAgent();
+}
+
+void HostConnection::startAgent() {
+    if (m_process.state() != QProcess::NotRunning)
+        return;
     m_buffer.clear();
     m_stderr.clear();
     setStatus("connecting");
     QString program;
-    const QStringList arguments = command(m_name, &program);
+    const QStringList arguments = m_secret.isEmpty() ? command(m_name, &program) : elevatedCommand(m_name, &program);
     m_process.start(program, arguments);
     m_staleCheck.start();
 }
 
 void HostConnection::stop() {
     m_stopping = true;
+    if (m_sudoCheck.state() != QProcess::NotRunning) {
+        m_sudoCheck.kill();
+        m_sudoCheck.waitForFinished(500);
+    }
     m_retry.stop();
     m_staleCheck.stop();
     if (m_process.state() != QProcess::NotRunning) {

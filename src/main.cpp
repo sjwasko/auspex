@@ -197,6 +197,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("screenshotPath", qEnvironmentVariable("AUSPEX_SCREENSHOT"));
     engine.rootContext()->setContextProperty("screenshotSize", qEnvironmentVariable("AUSPEX_SCREENSHOT_SIZE"));
     engine.rootContext()->setContextProperty("startPage", qEnvironmentVariable("AUSPEX_PAGE", "overview"));
+    // AUSPEX_DIALOG=add or elevate opens that dialog, for screenshots.
+    engine.rootContext()->setContextProperty("startDialog", qEnvironmentVariable("AUSPEX_DIALOG"));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

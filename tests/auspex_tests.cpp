@@ -159,6 +159,48 @@ private slots:
         QCOMPARE(host.cpuHistory().last().toDouble(), 99.5);
     }
 
+    void elevationRefusesBadInputAndBuildsCommands()
+    {
+        HostConnection host("sw-nimo");
+        host.elevate("two\nlines");
+        QVERIFY(!host.elevated());
+        QVERIFY(!host.elevationError().isEmpty());
+        QString program;
+        const QStringList check = HostConnection::sudoCheckCommand("sw-nimo", &program);
+        QCOMPARE(program, QString("ssh"));
+        QCOMPARE(check.at(check.size() - 3), QString("--"));
+        QVERIFY(check.last().contains("sudo -S -k"));
+        // The password never appears in any argument.
+        const QStringList agent = HostConnection::elevatedCommand("sw-nimo", &program);
+        QVERIFY(agent.last().contains("sudo -S"));
+        QVERIFY(!agent.last().contains("$"));
+        HostConnection::elevatedCommand("localhost", &program);
+        QCOMPARE(program, QString("sudo"));
+    }
+
+    // With AUSPEX_TEST_SUDO_FILE naming a file whose first line is this
+    // machine's sudo password, elevates localhost for real.
+    void elevatedLocalAgentRunsAsRoot()
+    {
+        const QString file = qEnvironmentVariable("AUSPEX_TEST_SUDO_FILE");
+        if (file.isEmpty())
+            QSKIP("set AUSPEX_TEST_SUDO_FILE to test sudo for real");
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString password = QString::fromUtf8(f.readLine()).trimmed();
+        // AUSPEX_TEST_SUDO_HOST tries the ssh route to that host instead.
+        HostConnection host(qEnvironmentVariable("AUSPEX_TEST_SUDO_HOST", "localhost"));
+        host.elevate("not-the-password");
+        QTRY_VERIFY_WITH_TIMEOUT(!host.elevating() && !host.elevationError().isEmpty(), 15000);
+        QVERIFY(!host.elevated());
+        host.elevate(password);
+        QTRY_VERIFY_WITH_TIMEOUT(host.hello().value("root").toBool(), 20000);
+        QVERIFY(host.elevated());
+        host.dropElevation();
+        QTRY_VERIFY_WITH_TIMEOUT(host.hello().contains("root") && !host.hello().value("root").toBool(), 20000);
+        host.stop();
+    }
+
     void localAgentProducesSamples()
     {
         // Runs the real agent on this machine for one sample.

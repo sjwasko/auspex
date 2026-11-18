@@ -35,6 +35,9 @@ INTERVAL = _interval()
 TICKS = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 UID = os.getuid()
+# Run through sudo when the user gives the window a password for this host:
+# then root-only counters (RAPL, other users' GPU use, powermetrics) open up.
+ROOT = os.geteuid() == 0
 
 
 def read(path, default=None):
@@ -577,6 +580,7 @@ class Intel:
 
     def __init__(self, card):
         self.card = card
+        self.rapl = Rapl()
         self.device = os.path.realpath(card + "/device")
         self.driver = os.path.basename(os.path.realpath(self.device + "/driver"))
         self.prev = {}
@@ -636,7 +640,7 @@ class Intel:
             ["Efficient clock", "%s MHz" % f["rp1"] if f["rp1"] else None],
             ["Memory", "shared with the CPU"],
             ["Temperature", "CPU package (no GPU sensor)" if self.package else None],
-            ["Power", "RAPL, readable only by root"],
+            ["Power", "RAPL: package, with graphics (uncore)" if self.rapl.domains else "RAPL, readable only by root"],
         ]
         return {
             "vendor": "intel",
@@ -662,13 +666,15 @@ class Intel:
     def sample(self, dt, engines):
         f = {k: read_int(v) for k, v in self.files.items()}
         temp = read_int(self.package) if self.package else None
+        power = self.rapl.watts(dt)
         video = engines.get("video")
         block = {
             "busy": self.awake(self.idle, dt),
             "mhz": f["act"],
             "req_mhz": f["cur"],
             "temp_c": round(temp / 1000, 1) if temp else None,
-            "power_w": None, "socket_w": None, "cap_w": None, "gfx_w": None,
+            "power_w": power.get("package"), "socket_w": power.get("package"), "cap_w": None,
+            "gfx_w": power.get("uncore"), "cores_w": power.get("core"),
             "media": self.awake(self.media_gt, dt) if self.media_gt else video,
             "engines": [{"name": k, "busy": v} for k, v in sorted(engines.items())],
             "clock_table": [
@@ -683,6 +689,34 @@ class Intel:
         throttling = [label for key, label in self.reasons
                       if read_int("%s/%s%s" % (directory, prefix, key))] if self.reasons else []
         return block, throttling
+
+
+class Rapl:
+    """Energy counters per RAPL domain (package, core, uncore = integrated
+    graphics on Intel client chips); readable only by root since 2020."""
+
+    def __init__(self):
+        self.domains = {}
+        for d in glob.glob("/sys/class/powercap/intel-rapl:[0-9]*"):
+            name = read(d + "/name")
+            if name and os.access(d + "/energy_uj", os.R_OK):
+                key = "package" if name.startswith("package") else name
+                self.domains.setdefault(key, d)
+        self.prev = {}
+
+    def watts(self, dt):
+        out = {}
+        for name, d in self.domains.items():
+            energy = read_int(d + "/energy_uj")
+            old = self.prev.get(name)
+            self.prev[name] = energy
+            if energy is None or old is None or not dt:
+                continue
+            step = energy - old
+            if step < 0:  # the counter wrapped
+                step += read_int(d + "/max_energy_range_uj") or 0
+            out[name] = round(step / 1e6 / dt, 1)
+        return out
 
 
 def load_intel():
@@ -939,6 +973,7 @@ class Agent:
             "dpm": {name: dpm_levels(self.gpu, name) for name in ("sclk", "mclk", "fclk", "socclk")} if self.primary == "amd" else {},
             "npu": bool(self.npu),
             "interval": INTERVAL,
+            "root": ROOT,
         }
 
     def delta(self, key, value):
@@ -1326,6 +1361,8 @@ class Agent:
 
     @staticmethod
     def _owned(pid):
+        if ROOT:
+            return True
         try:
             return os.stat("/proc/%d" % pid).st_uid == UID
         except OSError:
@@ -1423,6 +1460,44 @@ def clock_seconds(text):
         return None
 
 
+class PowerMetrics:
+    """macOS's powermetrics, which only root may run: GPU and CPU cluster
+    clocks, CPU, GPU, Neural Engine and whole-chip power, and thermal
+    pressure. It streams one plist per interval; a thread keeps the latest."""
+
+    def __init__(self, interval):
+        import subprocess
+        import threading
+        self.latest = {}
+        try:
+            self.proc = subprocess.Popen(
+                ["/usr/bin/powermetrics", "-i", str(max(200, int(interval * 1000))),
+                 "--samplers", "cpu_power,gpu_power,thermal", "-f", "plist"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        except OSError:
+            self.proc = None
+            return
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        import plistlib
+        buf = b""
+        while True:
+            chunk = self.proc.stdout.read1(65536) if hasattr(self.proc.stdout, "read1") else self.proc.stdout.read(4096)
+            if not chunk:
+                return
+            buf += chunk
+            while b"</plist>" in buf:
+                end = buf.index(b"</plist>") + len(b"</plist>")
+                doc, buf = buf[:end].lstrip(b"\0 \r\n"), buf[end:]
+                try:
+                    self.latest = plistlib.loads(doc)
+                except Exception:
+                    pass
+            if len(buf) > 4 << 20:
+                buf = b""
+
+
 MAC_SKIP_NET = re.compile(r"^(lo|gif|stf|anpi|ap|awdl|llw|bridge)\d*$")
 IOREG_NUMBER = r'"%s"=(\d+)'
 
@@ -1453,7 +1528,7 @@ class MacAgent:
             self.groups = [list(range(self.ncpu))]
         self.cores = [{"id": i, "threads": [i], "ccd": next(g for g, m in enumerate(self.groups) if i in m)}
                       for i in range(self.ncpu)]
-        self.gpu = {}
+        self.power = PowerMetrics(INTERVAL) if ROOT else None
 
     # sysctl by name, as an integer, a string or a structure.
     def sysctl_raw(self, name, value):
@@ -1644,10 +1719,11 @@ class MacAgent:
         product = self.sysctl_str("kern.osproductversion")
         info = {
             "vendor": "apple", "name": name, "max_mhz": None, "unified": True,
-            "throttle_kinds": [],
+            "throttle_kinds": ["Thermal pressure"] if ROOT else [],
             "details": [d for d in [
                 ["GPU cores", str(gpu["cores"]) if gpu["cores"] else None],
                 ["Driver", "AGX (Metal)"],
+                ["Power and clocks", "powermetrics (root)" if ROOT else "need root (powermetrics)"],
                 ["macOS", product],
                 ["Unified memory", "%.0f GiB" % (self.memsize / 2**30) if self.memsize else None],
             ] if d[1]],
@@ -1662,7 +1738,7 @@ class MacAgent:
             "gpu_name": name, "gpu_max_mhz": None, "gpu": info, "cores": self.cores,
             "cpu_driver": None, "cpu_governor": None, "cpu_epp": None,
             "l3": None, "virtualization": bool(self.sysctl_int("kern.hv_support")),
-            "dpm": {}, "npu": False, "interval": INTERVAL,
+            "dpm": {}, "npu": False, "interval": INTERVAL, "root": ROOT,
         }
 
     def sample(self):
@@ -1675,19 +1751,35 @@ class MacAgent:
         procs, count = self.processes(dt, gpu)
         disks, usage = self.disks(dt)
         boot = self.sysctl_raw("kern.boottime", (C.c_int64 * 2)())
+        cpu = self.cpu(dt)
+        pm = self.power.latest if self.power else {}
+        proc, gpm = pm.get("processor") or {}, pm.get("gpu") or {}
+        mw = lambda v: round(v / 1000.0, 2) if isinstance(v, (int, float)) else None
+        mhz = lambda v: round(v / 1e6) if isinstance(v, (int, float)) and v > 0 else None
+        if proc.get("clusters"):
+            # Cluster order follows the CPUs: efficiency first.
+            clusters = sorted(proc["clusters"], key=lambda c: min([x.get("cpu", 0) for x in c.get("cpus") or []] or [0]))
+            cpu["ccd_mhz"] = [mhz(c.get("freq_hz")) for c in clusters][:len(self.groups)]
+            freqs = {x.get("cpu"): mhz(x.get("freq_hz")) for c in clusters for x in c.get("cpus") or []}
+            cpu["thread_mhz"] = [freqs.get(i) for i in range(self.ncpu)]
+        pressure = pm.get("thermal_pressure")
         return {
             "type": "sample", "time": time.time(),
             "uptime": round(time.time() - boot[0]) if boot is not None else None,
-            "cpu": self.cpu(dt),
+            "cpu": cpu,
             "gpu": {
                 "busy": stats.get("Device Utilization %"),
-                "mhz": None, "temp_c": None, "socket_w": None, "power_w": None, "cap_w": None,
-                "gfx_w": None, "cores_w": None, "media": None, "dram_read_mbs": None, "dram_write_mbs": None,
+                "mhz": mhz(gpm.get("freq_hz")), "temp_c": None,
+                "socket_w": mw(proc.get("combined_power")), "power_w": mw(proc.get("combined_power")), "cap_w": None,
+                "gfx_w": mw(proc.get("gpu_power")), "cores_w": mw(proc.get("cpu_power")),
+                "ane_w": mw(proc.get("ane_power")), "thermal_pressure": pressure,
+                "media": None, "dram_read_mbs": None, "dram_write_mbs": None,
                 "renderer": renderer, "tiler": tiler,
                 "engines": [e for e in [{"name": "renderer", "busy": renderer}, {"name": "tiler", "busy": tiler}]
                             if e["busy"] is not None],
             },
-            "npu": None, "throttling": [],
+            "npu": None,
+            "throttling": ["Thermal pressure"] if pressure and pressure != "Nominal" else [],
             "memory": self.memory(gpu),
             "disks": disks, "root_fs": usage, "net": self.network(dt),
             "processes": procs, "process_count": count,

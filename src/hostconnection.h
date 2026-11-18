@@ -34,6 +34,11 @@ class HostConnection : public QObject {
     Q_PROPERTY(QVariantList threadKernelHistory READ threadKernelHistory NOTIFY sampleChanged)
     // Counts every sample received, so graph gridlines can scroll with time.
     Q_PROPERTY(int sampleCount READ sampleCount NOTIFY sampleChanged)
+    // Watching as root through sudo, with the password the user gave for
+    // this session; elevationError says why the last attempt failed.
+    Q_PROPERTY(bool elevated READ elevated NOTIFY elevationChanged)
+    Q_PROPERTY(bool elevating READ elevating NOTIFY elevationChanged)
+    Q_PROPERTY(QString elevationError READ elevationError NOTIFY elevationChanged)
 
 public:
     static constexpr int HistoryLength = 120;
@@ -71,6 +76,23 @@ public:
 
     // The program and arguments that start the agent for a host.
     static QStringList command(const QString &host, QString *program);
+    // The same, run as root: sudo reads the password from the first line
+    // of stdin, then Python runs what follows a marker line (see loader()).
+    static QStringList elevatedCommand(const QString &host, QString *program);
+    // `sudo -v` alone, to check a password costs one failed attempt rather
+    // than the three an agent run would, which can lock an account.
+    static QStringList sudoCheckCommand(const QString &host, QString *program);
+    static QString loader();
+    static constexpr const char *AgentMarker = "#AUSPEX-AGENT";
+
+    bool elevated() const { return !m_secret.isEmpty() && !m_elevating; }
+    bool elevating() const { return m_elevating; }
+    QString elevationError() const { return m_elevationError; }
+    // Checks the password with sudo on the host and, if it's accepted,
+    // restarts the agent as root. The password is kept in memory for
+    // reconnects and never written anywhere.
+    Q_INVOKABLE void elevate(const QString &password);
+    Q_INVOKABLE void dropElevation();
     static bool isLocal(const QString &host);
     static QByteArray agentScript();
 
@@ -88,6 +110,7 @@ signals:
     void sampleChanged();
     // Every sample as it arrives, paused or not, for the history store.
     void sampleReceived(const QVariantMap &sample);
+    void elevationChanged();
 
 private:
     void setStatus(const QString &status, const QString &error = {});
@@ -97,6 +120,13 @@ private:
     static void push(QList<double> &history, double value);
     static QVariantList toList(const QList<double> &history);
 
+    void startAgent();
+    void startSudoCheck();
+    void wipeSecret();
+    QByteArray m_secret;
+    bool m_elevating = false;
+    QString m_elevationError;
+    QProcess m_sudoCheck;
     QString m_name;
     QString m_status = "idle";
     QString m_error;
