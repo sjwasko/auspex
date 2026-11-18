@@ -35,7 +35,7 @@ public:
     Q_INVOKABLE QString addHost(const QString &name);
     Q_INVOKABLE void removeHost(int index);
 
-    // Hosts named on the command line win; otherwise ~/.config/halo/hosts,
+    // Hosts named on the command line win; otherwise ~/.config/auspex/hosts,
     // one per line; otherwise this machine.
     static QStringList loadHosts(const QStringList &arguments, const QString &configFile);
     static QStringList hostArguments(const QStringList &arguments);

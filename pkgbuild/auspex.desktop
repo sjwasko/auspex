@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Halo
+Name=Auspex
 Comment=Watch CPU, GPU, NPU and memory on another machine
-Exec=halo
-Icon=halo
+Exec=auspex
+Icon=auspex
 Terminal=false
 Categories=System;Monitor;
-StartupWMClass=halo
+StartupWMClass=auspex

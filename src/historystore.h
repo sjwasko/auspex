@@ -11,12 +11,12 @@
 
 #include <memory>
 
-// A year of GPU history on disk, one SQLite file in ~/.local/share/halo.
+// A year of GPU history on disk, one SQLite file in ~/.local/share/auspex.
 // Every sample lands in a per-second table kept for a day; each finished
 // minute is averaged into a table kept for 30 days, and every ten minutes
 // into one kept for 365 days. Older rows roll off.
 //
-// Only one halo process writes at a time (the window, or `halo record`
+// Only one auspex process writes at a time (the window, or `auspex record`
 // running as a service); the others take the lock when it frees up and read
 // in the meantime, which SQLite's WAL mode allows.
 class HistoryStore : public QObject {

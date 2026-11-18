@@ -17,7 +17,7 @@
 #include "theme.h"
 #include "translator.h"
 
-class HaloTests : public QObject {
+class AuspexTests : public QObject {
     Q_OBJECT
 
 private slots:
@@ -34,7 +34,7 @@ private slots:
     void addingHostsValidatesAndSaves()
     {
         QTemporaryDir dir;
-        const QString config = dir.path() + "/halo/hosts";
+        const QString config = dir.path() + "/auspex/hosts";
         Backend backend({"sw-nimo"}, config);
         QCOMPARE(backend.addHost("  "), QString("Enter a host name."));
         QVERIFY(!backend.addHost("-oProxyCommand=evil").isEmpty());
@@ -115,7 +115,7 @@ private slots:
     {
         // Runs the real agent on this machine for one sample.
         QProcess python;
-        python.setProcessEnvironment([] { auto e = QProcessEnvironment::systemEnvironment(); e.insert("HALO_INTERVAL", "0.3"); return e; }());
+        python.setProcessEnvironment([] { auto e = QProcessEnvironment::systemEnvironment(); e.insert("AUSPEX_INTERVAL", "0.3"); return e; }());
         python.start("python3", {"-u", "-"});
         QVERIFY(python.waitForStarted());
         python.write(HostConnection::agentScript());
@@ -224,7 +224,7 @@ private slots:
             HistoryStore store(dir.path());
             QVERIFY(store.isOpen());
             QVERIFY(store.recording());
-            // A second halo can read but not write while the first records.
+            // A second auspex can read but not write while the first records.
             HistoryStore other(dir.path());
             QVERIFY(!other.recording());
             // Twenty minutes of samples, busy 0..99 and 150 W throughout.
@@ -315,5 +315,5 @@ private:
     }
 };
 
-QTEST_MAIN(HaloTests)
-#include "halo_tests.moc"
+QTEST_MAIN(AuspexTests)
+#include "auspex_tests.moc"

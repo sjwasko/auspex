@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Halo
+import Auspex
 import "Style.js" as S
 import "Format.js" as F
 

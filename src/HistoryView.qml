@@ -412,14 +412,14 @@ Flickable {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: qsTr("halo records every GPU it watches, once a second, and keeps a year. To keep recording while this window is closed, run halo record as a user service: systemctl --user enable --now halo-record")
+                text: qsTr("auspex records every GPU it watches, once a second, and keeps a year. To keep recording while this window is closed, run auspex record as a user service: systemctl --user enable --now auspex-record")
                 color: S.dim; font.pixelSize: 13
             }
         }
         Text {
             Layout.fillWidth: true
             visible: root.gpuId >= 0 && !history.recording
-            text: qsTr("Another halo (likely the halo-record service) is recording; this window reads its history.")
+            text: qsTr("Another auspex (likely the auspex-record service) is recording; this window reads its history.")
             color: S.faint; font.pixelSize: 11
         }
     }

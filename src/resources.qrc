@@ -18,7 +18,7 @@
         <file alias="HistoryGraph.qml">HistoryGraph.qml</file>
         <file alias="Style.js">Style.js</file>
         <file alias="Format.js">Format.js</file>
-        <file alias="agent/halo-agent.py">agent/halo-agent.py</file>
+        <file alias="agent/auspex-agent.py">agent/auspex-agent.py</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

@@ -1,7 +1,7 @@
 QT += core gui qml quick quickcontrols2 sql
 
 CONFIG += c++17 release
-TARGET = halo
+TARGET = auspex
 TEMPLATE = app
 
 HEADERS += \

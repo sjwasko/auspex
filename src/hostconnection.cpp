@@ -55,7 +55,7 @@ QStringList HostConnection::command(const QString &host, QString *program) {
 }
 
 QByteArray HostConnection::agentScript() {
-    QFile file(":/agent/halo-agent.py");
+    QFile file(":/agent/auspex-agent.py");
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 

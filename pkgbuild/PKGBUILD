@@ -1,11 +1,13 @@
-pkgname=halo
+pkgname=auspex
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Watch CPU, GPU, NPU and unified memory on another machine over SSH'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'openssh')
-optdepends=('python: watch this machine itself (halo localhost)')
+optdepends=('python: watch this machine itself (auspex localhost)')
+conflicts=('halo')
+replaces=('halo')
 makedepends=('gcc' 'make')
 source=()
 sha256sums=()
@@ -17,9 +19,9 @@ build() {
 
 package() {
   cd "$startdir/.."
-  install -Dm755 build/halo "$pkgdir/usr/bin/halo"
+  install -Dm755 build/auspex "$pkgdir/usr/bin/auspex"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 "$startdir/halo.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/halo.svg"
-  install -Dm644 "$startdir/halo.desktop" "$pkgdir/usr/share/applications/halo.desktop"
-  install -Dm644 "$startdir/halo-record.service" "$pkgdir/usr/lib/systemd/user/halo-record.service"
+  install -Dm644 "$startdir/auspex.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/auspex.svg"
+  install -Dm644 "$startdir/auspex.desktop" "$pkgdir/usr/share/applications/auspex.desktop"
+  install -Dm644 "$startdir/auspex-record.service" "$pkgdir/usr/lib/systemd/user/auspex-record.service"
 }

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Halo
+import Auspex
 import "Style.js" as S
 import "Format.js" as F
 
@@ -501,7 +501,7 @@ Flickable {
                 Text {
                     visible: root.gpuProcs.length === 0
                     text: root.nvidia ? qsTr("No process is using the GPU.")
-                        : root.tegra ? qsTr("Jetson's GPU driver (nvgpu) shows which processes use the GPU only to root, so halo can't list them.")
+                        : root.tegra ? qsTr("Jetson's GPU driver (nvgpu) shows which processes use the GPU only to root, so auspex can't list them.")
                         : qsTr("No process of yours holds GPU memory.")
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true

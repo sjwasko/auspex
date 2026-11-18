@@ -107,7 +107,7 @@ void Backend::save() const {
                 comments.append(QString::fromUtf8(line));
     }
     if (comments.isEmpty())
-        comments.append("# Hosts halo watches, one per line.");
+        comments.append("# Hosts auspex watches, one per line.");
     QDir().mkpath(QFileInfo(m_configFile).absolutePath());
     QSaveFile file(m_configFile);
     if (!file.open(QIODevice::WriteOnly))

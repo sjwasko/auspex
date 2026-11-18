@@ -12,7 +12,7 @@ ApplicationWindow {
     minimumWidth: 1040
     minimumHeight: 680
     visible: true
-    title: host ? qsTr("halo — %1").arg(host.hello.host || host.name) : "halo"
+    title: host ? qsTr("auspex — %1").arg(host.hello.host || host.name) : "auspex"
     color: S.window
 
     Material.theme: Material.Dark
@@ -34,7 +34,7 @@ ApplicationWindow {
     property real now: Date.now()
 
     Timer { interval: 1000; running: true; repeat: true; onTriggered: win.now = Date.now() }
-    // HALO_SCREENSHOT_SIZE=944x504 checks the layout at a tiled size.
+    // AUSPEX_SCREENSHOT_SIZE=944x504 checks the layout at a tiled size.
     Component.onCompleted: {
         var size = screenshotSize.split("x")
         if (size.length === 2) { win.minimumWidth = 0; win.minimumHeight = 0; win.width = +size[0]; win.height = +size[1] }
@@ -69,7 +69,7 @@ ApplicationWindow {
     Shortcut { sequence: "K"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible; onActivated: backend.currentIndex = (backend.currentIndex + backend.hosts.length - 1) % backend.hosts.length }
     // Ctrl+1–9 picks a host (Qt maps Ctrl to Cmd on macOS). Super+1–9 is
     // registered too, but Hyprland on Omarchy keeps Super+number for
-    // workspaces, so it only reaches halo on desktops that leave it free.
+    // workspaces, so it only reaches auspex on desktops that leave it free.
     Repeater {
         model: 9
         delegate: Item {
@@ -132,7 +132,7 @@ ApplicationWindow {
                             border.width: 3
                             Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: theme.accent }
                         }
-                        Text { text: "halo"; color: S.text; font.pixelSize: 20; font.weight: Font.Bold; font.letterSpacing: 1 }
+                        Text { text: "auspex"; color: S.text; font.pixelSize: 20; font.weight: Font.Bold; font.letterSpacing: 1 }
                     }
 
                     Text { text: qsTr("Views"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2 }
@@ -440,7 +440,7 @@ ApplicationWindow {
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             visible: win.host && win.host.status === "error"
-                            text: qsTr("halo runs its agent with “ssh %1 python3”, so this machine needs key-based SSH access and the other one needs Python 3. Retrying on its own; press R to retry now.").arg(win.host ? win.host.name : "")
+                            text: qsTr("auspex runs its agent with “ssh %1 python3”, so this machine needs key-based SSH access and the other one needs Python 3. Retrying on its own; press R to retry now.").arg(win.host ? win.host.name : "")
                             color: S.dim; font.pixelSize: 12
                         }
                     }
@@ -535,7 +535,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: S.dim; font.pixelSize: 12
-                    text: qsTr("halo connects with “ssh <host> python3”, so this machine needs key-based SSH to it and the host needs Python 3. Nothing is installed there.")
+                    text: qsTr("auspex connects with “ssh <host> python3”, so this machine needs key-based SSH to it and the host needs Python 3. Nothing is installed there.")
                 }
                 Text {
                     Layout.fillWidth: true

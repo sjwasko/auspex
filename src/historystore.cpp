@@ -27,7 +27,7 @@ HistoryStore::HistoryStore(const QString &directory, QObject *parent)
     : QObject(parent), m_path(directory + "/history.db") {
     QDir().mkpath(directory);
     m_lock = std::make_unique<QLockFile>(directory + "/record.lock");
-    // A lock left by a crashed halo is taken over after a minute.
+    // A lock left by a crashed auspex is taken over after a minute.
     m_lock->setStaleLockTime(60000);
     openDatabase();
     tryLock();
@@ -448,7 +448,7 @@ QString HistoryStore::exportPath(int gpu, double from, double to) const {
         dir = QDir::homePath();
     const QString stamp = QDateTime::fromSecsSinceEpoch(qint64(from)).toString("yyyyMMdd-HHmm") + "-" +
                           QDateTime::fromSecsSinceEpoch(qint64(to)).toString("yyyyMMdd-HHmm");
-    return dir + "/halo-" + host + "-" + stamp + ".csv";
+    return dir + "/auspex-" + host + "-" + stamp + ".csv";
 }
 
 QString HistoryStore::exportCsv(int gpu, double from, double to, const QString &file) const {

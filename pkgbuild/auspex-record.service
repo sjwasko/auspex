@@ -1,9 +1,9 @@
 [Unit]
-Description=Record GPU history for halo while its window is closed
+Description=Record GPU history for auspex while its window is closed
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/halo record
+ExecStart=/usr/bin/auspex record
 Restart=on-failure
 RestartSec=10
 

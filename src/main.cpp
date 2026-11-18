@@ -1,4 +1,4 @@
-// halo — watch CPU, GPU, NPU, memory, disk and network on another machine,
+// auspex — watch CPU, GPU, NPU, memory, disk and network on another machine,
 // built for AMD APUs where the CPU and GPU share one pool of memory.
 
 #include <QDateTime>
@@ -25,8 +25,19 @@
 #include "theme.h"
 #include "translator.h"
 
+// The app was called halo before it was auspex. Its hosts list and history
+// move over once, the first time auspex starts, if auspex has none yet.
+static void moveFromHalo() {
+    const QString config = QDir::homePath() + "/.config";
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    for (const QString &base : {config, data}) {
+        if (QDir(base + "/halo").exists() && !QDir(base + "/auspex").exists())
+            QDir(base).rename("halo", "auspex");
+    }
+}
+
 static QString historyDir() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/halo";
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/auspex";
 }
 
 // "90m", "24h", "7d" or a bare number of seconds.
@@ -45,8 +56,8 @@ static QString option(const QStringList &arguments, const QString &name, const Q
     return i >= 0 && i + 1 < arguments.size() ? arguments.at(i + 1) : fallback;
 }
 
-// halo history [--json]: the GPUs with history and how far back it goes.
-// halo export HOST [--since 24h] [--json]: CSV of one GPU, or a summary.
+// auspex history [--json]: the GPUs with history and how far back it goes.
+// auspex export HOST [--since 24h] [--json]: CSV of one GPU, or a summary.
 static int runHistory(const QStringList &arguments) {
     QTextStream out(stdout), err(stderr);
     HistoryStore store(historyDir());
@@ -62,7 +73,7 @@ static int runHistory(const QStringList &arguments) {
             return 0;
         }
         if (gpus.isEmpty())
-            out << "No history yet. It is recorded while halo or `halo record` runs.\n";
+            out << "No history yet. It is recorded while auspex or `auspex record` runs.\n";
         for (const QVariant &g : gpus) {
             const QVariantMap m = g.toMap();
             out << m.value("host").toString() << "\t" << m.value("name").toString() << "\tsince "
@@ -73,7 +84,7 @@ static int runHistory(const QStringList &arguments) {
     const QString host = arguments.value(2);
     const int gpu = host.startsWith('-') ? -1 : store.gpuFor(host);
     if (gpu < 0) {
-        err << "No history for " << (host.isEmpty() ? QString("that host") : host) << ". Try: halo history\n";
+        err << "No history for " << (host.isEmpty() ? QString("that host") : host) << ". Try: auspex history\n";
         return 1;
     }
     const qint64 span = parseSpan(option(arguments, "--since", "24h"));
@@ -94,20 +105,20 @@ static int runCommand(const QStringList &arguments) {
     QTextStream out(stdout), err(stderr);
     const QString command = arguments.value(1);
     if (command == "agent") {
-        // Lets you run the agent by hand: halo agent | ssh host python3 -u -
+        // Lets you run the agent by hand: auspex agent | ssh host python3 -u -
         out << QString::fromUtf8(HostConnection::agentScript());
         return 0;
     }
     if (command == "--version" || command == "version") {
-        out << "halo 0.1.0\n";
+        out << "auspex 0.1.0\n";
         return 0;
     }
-    out << "Usage: halo [host ...]      watch hosts (default: ~/.config/halo/hosts, else localhost)\n"
-           "       halo agent           print the agent script\n"
-           "       halo record [host ...]  record history without a window (for a user service)\n"
-           "       halo history [--json]   list the GPUs with history\n"
-           "       halo export HOST [--since 24h] [--json]  history as CSV, or a JSON summary\n"
-           "       halo --version\n";
+    out << "Usage: auspex [host ...]      watch hosts (default: ~/.config/auspex/hosts, else localhost)\n"
+           "       auspex agent           print the agent script\n"
+           "       auspex record [host ...]  record history without a window (for a user service)\n"
+           "       auspex history [--json]   list the GPUs with history\n"
+           "       auspex export HOST [--since 24h] [--json]  history as CSV, or a JSON summary\n"
+           "       auspex --version\n";
     return command == "--help" || command == "-h" || command == "help" ? 0 : 1;
 }
 
@@ -128,10 +139,11 @@ int main(int argc, char *argv[]) {
     }
     if (first == "record") {
         // The window's hosts and history, with no window: samples keep
-        // landing in the history file while halo itself is closed.
+        // landing in the history file while auspex itself is closed.
         QCoreApplication app(argc, argv);
-        app.setApplicationName("halo");
-        const QString hostsFile = QDir::homePath() + "/.config/halo/hosts";
+        app.setApplicationName("auspex");
+        moveFromHalo();
+        const QString hostsFile = QDir::homePath() + "/.config/auspex/hosts";
         const QStringList rest = raw.mid(2);
         Backend backend(Backend::loadHosts(rest, hostsFile));
         HistoryStore store(historyDir());
@@ -142,21 +154,22 @@ int main(int argc, char *argv[]) {
         backend.setHistory(&store);
         backend.startAll();
         QTextStream(stdout) << "Recording " << backend.hostNames().join(", ") << " to " << store.path()
-                            << (store.recording() ? "" : " (waiting: another halo is recording)") << "\n";
+                            << (store.recording() ? "" : " (waiting: another auspex is recording)") << "\n";
         return app.exec();
     }
 
     QGuiApplication app(argc, argv);
-    app.setApplicationName("halo");
+    app.setApplicationName("auspex");
     app.setApplicationVersion("0.1.0");
+    moveFromHalo();
 
-    // Matches the window to halo.desktop, so the compositor (Wayland app_id)
+    // Matches the window to auspex.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
-    app.setDesktopFileName("halo");
-    app.setWindowIcon(QIcon::fromTheme("halo"));
+    app.setDesktopFileName("auspex");
+    app.setWindowIcon(QIcon::fromTheme("auspex"));
 
     QQuickStyle::setStyle("Material");
-    qmlRegisterType<GraphItem>("Halo", 1, 0, "Graph");
+    qmlRegisterType<GraphItem>("Auspex", 1, 0, "Graph");
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
@@ -166,11 +179,11 @@ int main(int argc, char *argv[]) {
     Theme theme;
     // Hosts typed on the command line are a one-off; only a dashboard that
     // came from the hosts file saves additions back to it.
-    const QString hostsFile = QDir::homePath() + "/.config/halo/hosts";
+    const QString hostsFile = QDir::homePath() + "/.config/auspex/hosts";
     const bool fromFile = Backend::hostArguments(raw.mid(1)).isEmpty();
     Backend backend(Backend::loadHosts(raw.mid(1), hostsFile), fromFile ? hostsFile : QString());
-    // HALO_HISTORY_DIR points screenshots and tests at a scratch history.
-    HistoryStore history(qEnvironmentVariable("HALO_HISTORY_DIR", historyDir()));
+    // AUSPEX_HISTORY_DIR points screenshots and tests at a scratch history.
+    HistoryStore history(qEnvironmentVariable("AUSPEX_HISTORY_DIR", historyDir()));
     backend.setHistory(&history);
 
     QQmlApplicationEngine engine;
@@ -179,11 +192,11 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("history", &history);
-    // HALO_SCREENSHOT=file.png renders the window after a few samples and
+    // AUSPEX_SCREENSHOT=file.png renders the window after a few samples and
     // quits; used for the README and for checking layout offscreen.
-    engine.rootContext()->setContextProperty("screenshotPath", qEnvironmentVariable("HALO_SCREENSHOT"));
-    engine.rootContext()->setContextProperty("screenshotSize", qEnvironmentVariable("HALO_SCREENSHOT_SIZE"));
-    engine.rootContext()->setContextProperty("startPage", qEnvironmentVariable("HALO_PAGE", "overview"));
+    engine.rootContext()->setContextProperty("screenshotPath", qEnvironmentVariable("AUSPEX_SCREENSHOT"));
+    engine.rootContext()->setContextProperty("screenshotSize", qEnvironmentVariable("AUSPEX_SCREENSHOT_SIZE"));
+    engine.rootContext()->setContextProperty("startPage", qEnvironmentVariable("AUSPEX_PAGE", "overview"));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -191,7 +204,7 @@ int main(int argc, char *argv[]) {
     backend.startAll();
 
     // Grabs the whole window, dialogs included, once a few samples are in.
-    const QString screenshot = qEnvironmentVariable("HALO_SCREENSHOT");
+    const QString screenshot = qEnvironmentVariable("AUSPEX_SCREENSHOT");
     if (!screenshot.isEmpty()) {
         QTimer::singleShot(14000, &app, [&engine, screenshot] {
             if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0)))

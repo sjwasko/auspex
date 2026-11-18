@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""halo-agent: samples CPU, GPU, NPU, memory, disk and network once a second
+"""auspex-agent: samples CPU, GPU, NPU, memory, disk and network once a second
 and prints one JSON object per line on stdout.
 
-The halo viewer pipes this script to `python3 -u -` over SSH, so the machine
+The auspex viewer pipes this script to `python3 -u -` over SSH, so the machine
 being watched needs nothing installed beyond a stock Python 3.8+. It reads only
 /proc and /sys, needs no root, and uses only the standard library.
 
@@ -20,7 +20,7 @@ import socket
 import sys
 import time
 
-INTERVAL = float(os.environ.get("HALO_INTERVAL", "1.0"))
+INTERVAL = float(os.environ.get("AUSPEX_INTERVAL", "1.0"))
 TICKS = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 UID = os.getuid()
