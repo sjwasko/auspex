@@ -4,6 +4,10 @@ CONFIG += c++17 release
 TARGET = auspex
 TEMPLATE = app
 
+# One version, kept in the PKGBUILD; the .deb builder reads it there too.
+VERSION = $$system(sed -n s/^pkgver=//p $$PWD/pkgbuild/PKGBUILD)
+DEFINES += AUSPEX_VERSION=\\\"$$VERSION\\\"
+
 HEADERS += \
     src/backend.h \
     src/graphitem.h \

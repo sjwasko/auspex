@@ -144,7 +144,7 @@ Flickable {
                     border.color: chosen ? theme.accent : S.border
                     HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: root.gpuId = modelData.id }
-                    Text {
+                    PlainText {
                         id: chip
                         anchors.centerIn: parent
                         text: qsTr("%1 · %2").arg(modelData.host).arg(modelData.name || modelData.vendor)
@@ -167,7 +167,7 @@ Flickable {
                     border.color: chosen ? theme.accent : S.border
                     HoverHandler { id: rangeHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: root.setRange(index) }
-                    Text { id: rangeText; anchors.centerIn: parent; text: modelData.label; color: chosen ? S.text : S.dim; font.pixelSize: 12 }
+                    PlainText { id: rangeText; anchors.centerIn: parent; text: modelData.label; color: chosen ? S.text : S.dim; font.pixelSize: 12 }
                 }
             }
             Item { width: 16; height: 30 }
@@ -180,7 +180,7 @@ Flickable {
                 visible: root.gpuId >= 0
                 HoverHandler { id: exportHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: root.exportCsv() }
-                Text { id: exportText; anchors.centerIn: parent; text: qsTr("Export CSV"); color: S.dim; font.pixelSize: 12 }
+                PlainText { id: exportText; anchors.centerIn: parent; text: qsTr("Export CSV"); color: S.dim; font.pixelSize: 12 }
             }
         }
 
@@ -189,25 +189,25 @@ Flickable {
             Layout.fillWidth: true
             visible: root.gpuId >= 0
             spacing: 12
-            Text {
+            PlainText {
                 text: qsTr("%1 – %2").arg(Qt.formatDateTime(new Date(root.from * 1000), "MMM d HH:mm"))
                                      .arg(Qt.formatDateTime(new Date(root.to * 1000), "MMM d HH:mm"))
                 color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold
             }
-            Text { text: root.tierText(root.result.tier); color: S.dim; font.pixelSize: 12 }
-            Text {
+            PlainText { text: root.tierText(root.result.tier); color: S.dim; font.pixelSize: 12 }
+            PlainText {
                 visible: root.hoverIndex >= 0
                 text: visible ? qsTr("at %1%2").arg(Qt.formatDateTime(new Date(root.hoverTime * 1000), root.to - root.from <= 86400 ? "HH:mm:ss" : "MMM d HH:mm"))
                                  .arg(root.result.top && root.result.top[root.hoverIndex] ? qsTr(" · %1 on the GPU").arg(root.result.top[root.hoverIndex]) : "") : ""
                 color: theme.accent; font.pixelSize: 12
             }
             Item { Layout.fillWidth: true }
-            Text {
+            PlainText {
                 text: root.zoomed ? qsTr("Zoomed in · Backspace to zoom out · ← → to move") : qsTr("Drag across a graph to zoom in · [ ] to change the range")
                 color: S.faint; font.pixelSize: 11
             }
         }
-        Text {
+        PlainText {
             visible: root.notice !== ""
             text: root.notice
             color: S.dim; font.pixelSize: 12
@@ -349,7 +349,7 @@ Flickable {
             Layout.fillWidth: true
             Repeater {
                 model: 5
-                delegate: Text {
+                delegate: PlainText {
                     required property int index
                     Layout.fillWidth: true
                     horizontalAlignment: index === 0 ? Text.AlignLeft : index === 4 ? Text.AlignRight : Text.AlignHCenter
@@ -368,7 +368,7 @@ Flickable {
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 4
-                Text {
+                PlainText {
                     visible: !(root.summary.top || []).length
                     text: qsTr("No GPU process was recorded in this span.")
                     color: S.dim; font.pixelSize: 12
@@ -379,7 +379,7 @@ Flickable {
                         required property var modelData
                         Layout.fillWidth: true
                         spacing: 10
-                        Text { text: modelData.name; color: S.text; font.pixelSize: 12; Layout.preferredWidth: 200; elide: Text.ElideRight }
+                        PlainText { text: modelData.name; color: S.text; font.pixelSize: 12; Layout.preferredWidth: 200; elide: Text.ElideRight }
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 6
@@ -390,7 +390,7 @@ Flickable {
                                 height: parent.height; radius: 3; color: S.gpu
                             }
                         }
-                        Text { text: F.duration(modelData.seconds); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: F.duration(modelData.seconds); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
                     }
                 }
             }
@@ -402,13 +402,13 @@ Flickable {
             Layout.fillWidth: true
             Layout.topMargin: 80
             spacing: 10
-            Text {
+            PlainText {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 text: qsTr("No history yet")
                 color: S.text; font.pixelSize: 18; font.weight: Font.DemiBold
             }
-            Text {
+            PlainText {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
@@ -416,7 +416,7 @@ Flickable {
                 color: S.dim; font.pixelSize: 13
             }
         }
-        Text {
+        PlainText {
             Layout.fillWidth: true
             visible: root.gpuId >= 0 && !history.recording
             text: qsTr("Another auspex (likely the auspex-record service) is recording; this window reads its history.")

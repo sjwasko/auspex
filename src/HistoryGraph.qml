@@ -60,7 +60,7 @@ Panel {
             height: parent.height
             color: Qt.rgba(1, 1, 1, 0.45)
         }
-        Text {
+        PlainText {
             visible: root.hoverIndex >= 0 && root.line2Label !== "" && root.values2.length > root.hoverIndex
             anchors { left: parent.left; top: parent.top; margins: 6 }
             text: visible ? qsTr("%1 %2").arg(root.line2Label).arg(root.format(root.values2[root.hoverIndex])) : ""

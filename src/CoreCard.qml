@@ -30,9 +30,9 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            Text { text: qsTr("Core %1").arg(card.core.id); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold }
+            PlainText { text: qsTr("Core %1").arg(card.core.id); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold }
             Item { Layout.fillWidth: true }
-            Text { text: F.mhz(card.mhz); color: S.cpu; font.pixelSize: 12; font.weight: Font.DemiBold }
+            PlainText { text: F.mhz(card.mhz); color: S.cpu; font.pixelSize: 12; font.weight: Font.DemiBold }
         }
 
         Repeater {
@@ -43,7 +43,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 6
-                Text { text: "T" + modelData; color: S.faint; font.pixelSize: 10; Layout.preferredWidth: 22 }
+                PlainText { text: "T" + modelData; color: S.faint; font.pixelSize: 10; Layout.preferredWidth: 22 }
                 Graph {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -56,7 +56,7 @@ Rectangle {
                     color: S.cpu
                     color2: S.kernel
                 }
-                Text {
+                PlainText {
                     text: F.pct(util)
                     color: S.text; font.pixelSize: 11
                     horizontalAlignment: Text.AlignRight
@@ -68,7 +68,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { text: F.watts(card.watts); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 46 }
+            PlainText { text: F.watts(card.watts); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 46 }
             // C0 is the share of time the core was awake and executing.
             Rectangle {
                 Layout.fillWidth: true
@@ -80,7 +80,7 @@ Rectangle {
                     height: parent.height; radius: 2; color: S.cpu
                 }
             }
-            Text { text: card.active === null || card.active === undefined ? "" : qsTr("C0 %1").arg(F.pct(card.active)); color: S.faint; font.pixelSize: 10 }
+            PlainText { text: card.active === null || card.active === undefined ? "" : qsTr("C0 %1").arg(F.pct(card.active)); color: S.faint; font.pixelSize: 10 }
         }
     }
 }

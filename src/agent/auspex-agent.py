@@ -20,7 +20,16 @@ import socket
 import sys
 import time
 
-INTERVAL = float(os.environ.get("AUSPEX_INTERVAL", "1.0"))
+def _interval():
+    # 0 or nan would spin the watched host's CPU; keep it sensible.
+    try:
+        value = float(os.environ.get("AUSPEX_INTERVAL", "1.0"))
+    except ValueError:
+        return 1.0
+    return min(60.0, max(0.2, value)) if value == value else 1.0
+
+
+INTERVAL = _interval()
 TICKS = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 UID = os.getuid()

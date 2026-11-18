@@ -110,7 +110,7 @@ static int runCommand(const QStringList &arguments) {
         return 0;
     }
     if (command == "--version" || command == "version") {
-        out << "auspex 0.1.0\n";
+        out << "auspex " AUSPEX_VERSION "\n";
         return 0;
     }
     out << "Usage: auspex [host ...]      watch hosts (default: ~/.config/auspex/hosts, else localhost)\n"
@@ -160,7 +160,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("auspex");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(AUSPEX_VERSION);
     moveFromHalo();
 
     // Matches the window to auspex.desktop, so the compositor (Wayland app_id)
@@ -207,8 +207,10 @@ int main(int argc, char *argv[]) {
     const QString screenshot = qEnvironmentVariable("AUSPEX_SCREENSHOT");
     if (!screenshot.isEmpty()) {
         QTimer::singleShot(14000, &app, [&engine, screenshot] {
-            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0)))
-                window->grabWindow().save(screenshot);
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            if (!window || !window->grabWindow().save(screenshot))
+                QTextStream(stderr) << "Couldn't save a screenshot to " << screenshot
+                                    << " (no renderer can grab the window here)\n";
             QCoreApplication::quit();
         });
     }

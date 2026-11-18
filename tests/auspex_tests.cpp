@@ -1,8 +1,10 @@
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QtTest>
@@ -64,13 +66,59 @@ private slots:
     void commandUsesSshExceptForLocalhost()
     {
         QString program;
-        QCOMPARE(HostConnection::command("localhost", &program), QStringList({"-u", "-"}));
+        QCOMPARE(HostConnection::command("localhost", &program), QStringList({"-I", "-u", "-"}));
         QCOMPARE(program, QString("python3"));
         const QStringList ssh = HostConnection::command("sw-nimo", &program);
         QCOMPARE(program, QString("ssh"));
         QVERIFY(ssh.contains("BatchMode=yes"));
-        QCOMPARE(ssh.last(), QString("exec python3 -u -"));
+        QCOMPARE(ssh.last(), QString("exec python3 -I -u -"));
         QCOMPARE(ssh.at(ssh.size() - 2), QString("sw-nimo"));
+        // Nothing after "--" is read as an ssh option.
+        QCOMPARE(ssh.at(ssh.size() - 3), QString("--"));
+    }
+
+    void hostsFileLinesThatLookLikeOptionsAreSkipped()
+    {
+        QTemporaryDir dir;
+        const QString config = dir.path() + "/hosts";
+        write(config, "-oProxyCommand=sh -c 'touch /tmp/x'\nsw-nimo\nbad host\n");
+        QCOMPARE(Backend::loadHosts({}, config), QStringList({"sw-nimo"}));
+    }
+
+    void agentOutputIsBoundedAndSanitized()
+    {
+        HostConnection host("test");
+        // Huge thread counts, long names and control characters from a
+        // hostile host are clamped before anything uses them.
+        host.handleLine("{\"type\":\"hello\",\"host\":\"bo\\u001b]0;pwn\\u0007x\",\"threads\":100000000}");
+        QCOMPARE(host.hello().value("threads").toInt(), HostConnection::MaxThreads);
+        QCOMPARE(host.hello().value("host").toString(), QString("bo]0;pwnx"));
+
+        QVariantList threads;
+        for (int i = 0; i < 5000; ++i)
+            threads << 1.0;
+        const QVariantMap sample{{"type", "sample"},
+                                 {"cpu", QVariantMap{{"util", 1}, {"threads", threads}}},
+                                 {"processes", QVariantList{QVariantMap{{"name", QString(5000, 'a')}}}}};
+        host.handleLine(QJsonDocument(QJsonObject::fromVariantMap(sample)).toJson(QJsonDocument::Compact));
+        QCOMPARE(host.sample().value("cpu").toMap().value("threads").toList().size(), HostConnection::MaxList);
+        QCOMPARE(host.sample().value("processes").toList().first().toMap().value("name").toString().size(),
+                 HostConnection::MaxString);
+    }
+
+    void csvExportKeepsFormulasAsText()
+    {
+        QTemporaryDir dir;
+        HistoryStore store(dir.path());
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QVariantMap hello{{"gpu", QVariantMap{{"vendor", "amd"}, {"name", "gpu"}}}};
+        const QVariantMap sample{{"gpu", QVariantMap{{"busy", 50.0}}},
+                                 {"processes", QVariantList{QVariantMap{{"name", "=HYPERLINK(\"x\")"}, {"gpu", 50.0}}}}};
+        store.record("box", hello, sample, now - 5);
+        store.flush(now);
+        const QByteArray csv = store.csv(store.gpuFor("box"), now - 60, now);
+        QVERIFY2(csv.contains("\"'=HYPERLINK(\"\"x\"\")\""), csv.constData());
+        QCOMPARE(QFileInfo(store.path()).permissions() & (QFileDevice::ReadOther | QFileDevice::ReadGroup), QFileDevice::Permissions());
     }
 
     void agentIsBundled()

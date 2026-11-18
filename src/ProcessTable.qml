@@ -58,7 +58,7 @@ Panel {
             spacing: 8
             Repeater {
                 model: root.columns
-                delegate: Text {
+                delegate: PlainText {
                     required property var modelData
                     Layout.preferredWidth: modelData.width
                     Layout.fillWidth: modelData.width < 0
@@ -99,7 +99,7 @@ Panel {
                     spacing: 8
                     Repeater {
                         model: root.columns
-                        delegate: Text {
+                        delegate: PlainText {
                             required property var modelData
                             Layout.preferredWidth: modelData.width
                             Layout.fillWidth: modelData.width < 0

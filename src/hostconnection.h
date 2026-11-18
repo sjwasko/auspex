@@ -37,6 +37,15 @@ class HostConnection : public QObject {
 
 public:
     static constexpr int HistoryLength = 120;
+    // Limits on what a watched host can send: a line, a string, a list, and
+    // the CPU threads we keep a history for.
+    static constexpr int MaxLine = 1 << 20;
+    static constexpr int MaxString = 256;
+    static constexpr int MaxList = 1024;
+    static constexpr int MaxThreads = 1024;
+    // Strings trimmed to MaxString with control characters removed, lists to
+    // MaxList; applied to everything the agent sends before it's used.
+    static QVariant sanitized(const QVariant &value, int depth = 0);
 
     explicit HostConnection(const QString &name, QObject *parent = nullptr);
     ~HostConnection() override;

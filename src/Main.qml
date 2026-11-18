@@ -17,7 +17,9 @@ ApplicationWindow {
 
     Material.theme: Material.Dark
     Material.accent: theme.accent
-    Material.roundedScale: theme.radius
+    // No Material.roundedScale: it arrived in Qt 6.5, Ubuntu 24.04 ships
+    // 6.4, and it doesn't reach child controls anyway; panels and dialogs
+    // draw their own corners from theme.radius.
 
     readonly property var host: backend.current
     readonly property var sample: host ? host.sample : ({})
@@ -132,10 +134,10 @@ ApplicationWindow {
                             border.width: 3
                             Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: theme.accent }
                         }
-                        Text { text: "auspex"; color: S.text; font.pixelSize: 20; font.weight: Font.Bold; font.letterSpacing: 1 }
+                        PlainText { text: "auspex"; color: S.text; font.pixelSize: 20; font.weight: Font.Bold; font.letterSpacing: 1 }
                     }
 
-                    Text { text: qsTr("Views"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2 }
+                    PlainText { text: qsTr("Views"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2 }
                     Repeater {
                         model: win.pages
                         delegate: Rectangle {
@@ -155,19 +157,19 @@ ApplicationWindow {
                             }
                             RowLayout {
                                 anchors { fill: parent; leftMargin: 12; rightMargin: 10 }
-                                Text {
+                                PlainText {
                                     text: pageRow.modelData.label
                                     color: win.page === pageRow.modelData.id ? S.text : S.dim
                                     font.pixelSize: 13
                                     font.weight: win.page === pageRow.modelData.id ? Font.DemiBold : Font.Normal
                                     Layout.fillWidth: true
                                 }
-                                Text { text: pageRow.modelData.key; color: S.faint; font.pixelSize: 11 }
+                                PlainText { text: pageRow.modelData.key; color: S.faint; font.pixelSize: 11 }
                             }
                         }
                     }
 
-                    Text { text: qsTr("Hosts"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2; Layout.topMargin: 16 }
+                    PlainText { text: qsTr("Hosts"); color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2; Layout.topMargin: 16 }
                     Repeater {
                         model: backend.hosts
                         delegate: Rectangle {
@@ -188,20 +190,20 @@ ApplicationWindow {
                                 ColumnLayout {
                                     spacing: 0
                                     Layout.fillWidth: true
-                                    Text { text: hostRow.modelData.name; color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-                                    Text {
+                                    PlainText { text: hostRow.modelData.name; color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    PlainText {
                                         text: hostRow.modelData.status === "live" && hostRow.modelData.sample.cpu
                                               ? qsTr("CPU %1 · GPU %2").arg(F.pct(hostRow.modelData.sample.cpu.util)).arg(F.pct(hostRow.modelData.sample.gpu ? hostRow.modelData.sample.gpu.busy : null))
                                               : win.statusText(hostRow.modelData)
                                         color: S.dim; font.pixelSize: 11
                                     }
                                 }
-                                Text {
+                                PlainText {
                                     visible: !hover.hovered || backend.hosts.length < 2
                                     text: hostRow.index < 9 ? qsTr("Ctrl %1").arg(hostRow.index + 1) : ""
                                     color: S.faint; font.pixelSize: 10
                                 }
-                                Text {
+                                PlainText {
                                     visible: hover.hovered && backend.hosts.length > 1
                                     text: "×"
                                     color: removeHover.hovered ? S.bad : S.dim
@@ -226,7 +228,7 @@ ApplicationWindow {
                         border.width: 1
                         HoverHandler { id: addHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: addDialog.openFresh() }
-                        Text {
+                        PlainText {
                             anchors.centerIn: parent
                             text: "+"
                             color: addHover.hovered ? theme.accent : S.dim
@@ -239,7 +241,7 @@ ApplicationWindow {
                     }
 
                     // Alerts are things worth looking up from a render for.
-                    Text {
+                    PlainText {
                         text: qsTr("Alerts")
                         color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold
                         Layout.topMargin: 18
@@ -267,13 +269,13 @@ ApplicationWindow {
                             required property var modelData
                             Layout.fillWidth: true
                             spacing: 8
-                            Text { text: "⚠"; color: S.warn; font.pixelSize: 12 }
-                            Text { text: modelData; color: S.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            PlainText { text: "⚠"; color: S.warn; font.pixelSize: 12 }
+                            PlainText { text: modelData; color: S.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         }
                     }
 
                     Item { Layout.fillHeight: true }
-                    Text { text: qsTr("? for shortcuts"); color: S.faint; font.pixelSize: 11 }
+                    PlainText { text: qsTr("? for shortcuts"); color: S.faint; font.pixelSize: 11 }
                 }
             }
 
@@ -292,8 +294,8 @@ ApplicationWindow {
                     spacing: 14
                     ColumnLayout {
                         spacing: 1
-                        Text { text: win.page === "cpu" ? qsTr("CPU") : win.page === "gpu" ? qsTr("GPU") : win.page === "history" ? qsTr("History") : qsTr("Overview"); color: S.text; font.pixelSize: 22; font.weight: Font.DemiBold }
-                        Text {
+                        PlainText { text: win.page === "cpu" ? qsTr("CPU") : win.page === "gpu" ? qsTr("GPU") : win.page === "history" ? qsTr("History") : qsTr("Overview"); color: S.text; font.pixelSize: 22; font.weight: Font.DemiBold }
+                        PlainText {
                             text: win.host && win.host.hello.cpu_model
                                   ? [win.host.hello.host, win.host.hello.cpu_model, win.host.hello.npu ? qsTr("NPU") : ""].filter(function (s) { return s }).join("  ·  ")
                                   : (win.host ? win.host.name : "")
@@ -301,7 +303,7 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillWidth: true }
-                    Text {
+                    PlainText {
                         visible: win.hasData
                         text: qsTr("up %1").arg(F.duration(win.sample.uptime))
                         color: S.dim; font.pixelSize: 12
@@ -317,7 +319,7 @@ ApplicationWindow {
                             anchors.centerIn: parent
                             spacing: 7
                             Rectangle { width: 8; height: 8; radius: 4; color: win.statusColor(win.host) }
-                            Text { text: win.statusText(win.host); color: S.text; font.pixelSize: 12 }
+                            PlainText { text: win.statusText(win.host); color: S.text; font.pixelSize: 12 }
                         }
                     }
                 }
@@ -421,13 +423,13 @@ ApplicationWindow {
                         width: Math.min(560, parent.width - 40)
                         spacing: 10
                         BusyIndicator { Layout.alignment: Qt.AlignHCenter; running: win.host && win.host.status === "connecting" }
-                        Text {
+                        PlainText {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             text: !win.host ? "" : win.host.status === "error" ? qsTr("Can't reach %1").arg(win.host.name) : qsTr("Connecting to %1…").arg(win.host.name)
                             color: S.text; font.pixelSize: 18; font.weight: Font.DemiBold
                         }
-                        Text {
+                        PlainText {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
@@ -435,7 +437,7 @@ ApplicationWindow {
                             text: win.host ? win.host.error : ""
                             color: S.bad; font.pixelSize: 13; font.family: "monospace"
                         }
-                        Text {
+                        PlainText {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
@@ -453,7 +455,7 @@ ApplicationWindow {
                     Layout.leftMargin: 20
                     Layout.rightMargin: 20
                     spacing: 16
-                    Text {
+                    PlainText {
                         text: win.hasData
                               ? qsTr("Agent sampling every %1 s · %2 ms per sample · updated %3 s ago")
                                     .arg(F.num(win.host.hello.interval || 1, 0))
@@ -463,7 +465,7 @@ ApplicationWindow {
                         color: S.faint; font.pixelSize: 11
                     }
                     Item { Layout.fillWidth: true }
-                    Text {
+                    PlainText {
                         text: win.host && win.host.paused ? qsTr("Paused · Space resumes") : qsTr("Space pauses")
                         color: win.host && win.host.paused ? S.warn : S.faint
                         font.pixelSize: 11
@@ -482,7 +484,6 @@ ApplicationWindow {
             // Popups do not inherit these from the window.
             Material.theme: Material.Dark
             Material.accent: theme.accent
-            Material.roundedScale: theme.radius
             Material.background: S.panelRaised
             property string error: ""
 
@@ -493,7 +494,7 @@ ApplicationWindow {
                 border.color: S.border
                 radius: theme.radius
             }
-            header: Text {
+            header: PlainText {
                 text: addDialog.title
                 color: S.text
                 font.pixelSize: 18
@@ -525,19 +526,19 @@ ApplicationWindow {
                     placeholderText: qsTr("SSH alias, hostname, or user@host")
                     onAccepted: addDialog.submit()
                 }
-                Text {
+                PlainText {
                     Layout.fillWidth: true
                     visible: addDialog.error !== ""
                     text: addDialog.error
                     color: S.bad; font.pixelSize: 12; wrapMode: Text.Wrap
                 }
-                Text {
+                PlainText {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: S.dim; font.pixelSize: 12
                     text: qsTr("auspex connects with “ssh <host> python3”, so this machine needs key-based SSH to it and the host needs Python 3. Nothing is installed there.")
                 }
-                Text {
+                PlainText {
                     Layout.fillWidth: true
                     visible: !backend.saves
                     wrapMode: Text.Wrap
@@ -581,7 +582,7 @@ ApplicationWindow {
                     id: helpColumn
                     anchors { fill: parent; margins: 20 }
                     spacing: 8
-                    Text { text: qsTr("Keyboard shortcuts"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold; Layout.bottomMargin: 6 }
+                    PlainText { text: qsTr("Keyboard shortcuts"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold; Layout.bottomMargin: 6 }
                     Repeater {
                         model: [
                             ["O C G H", qsTr("Overview, CPU, GPU or History page")],
@@ -608,9 +609,9 @@ ApplicationWindow {
                                 Layout.preferredHeight: 24
                                 radius: Math.min(4, theme.radius)
                                 color: S.track
-                                Text { anchors.centerIn: parent; text: modelData[0]; color: S.text; font.pixelSize: 12; font.family: "monospace" }
+                                PlainText { anchors.centerIn: parent; text: modelData[0]; color: S.text; font.pixelSize: 12; font.family: "monospace" }
                             }
-                            Text { text: modelData[1]; color: S.dim; font.pixelSize: 13 }
+                            PlainText { text: modelData[1]; color: S.dim; font.pixelSize: 13 }
                         }
                     }
                 }

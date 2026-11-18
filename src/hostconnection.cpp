@@ -43,15 +43,18 @@ bool HostConnection::isLocal(const QString &host) {
 
 QStringList HostConnection::command(const QString &host, QString *program) {
     if (isLocal(host)) {
+        // -I keeps Python from importing modules out of the current
+        // directory (a json.py beside you would run as you) or from
+        // PYTHON* variables and the user site directory.
         *program = "python3";
-        return {"-u", "-"};
+        return {"-I", "-u", "-"};
     }
     // BatchMode: a password prompt would hang invisibly, so fail instead and
     // show why. ServerAlive notices a dead link within ~30 seconds.
     *program = "ssh";
     return {"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
             "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
-            host, "exec python3 -u -"};
+            "--", host, "exec python3 -I -u -"};
 }
 
 QByteArray HostConnection::agentScript() {
@@ -107,6 +110,15 @@ void HostConnection::setStatus(const QString &status, const QString &error) {
 
 void HostConnection::readOutput() {
     m_buffer += m_process.readAllStandardOutput();
+    // The agent's lines are a few kilobytes. A host that sends megabytes
+    // without a newline is broken or hostile, so drop the connection rather
+    // than buffer it; the retry starts clean.
+    if (m_buffer.size() > MaxLine && m_buffer.indexOf('\n') < 0) {
+        m_buffer.clear();
+        setStatus("error", tr("The host sent a line longer than 1 MiB; reconnecting."));
+        m_process.kill();
+        return;
+    }
     int newline;
     while ((newline = m_buffer.indexOf('\n')) >= 0) {
         const QByteArray line = m_buffer.left(newline);
@@ -115,15 +127,49 @@ void HostConnection::readOutput() {
     }
 }
 
+QVariant HostConnection::sanitized(const QVariant &value, int depth) {
+    if (depth > 8)
+        return QVariant();
+    switch (value.typeId()) {
+    case QMetaType::QString: {
+        QString text = value.toString().left(MaxString);
+        // Control characters would reach a terminal through `auspex export`
+        // and `auspex history`, or a spreadsheet through CSV.
+        text.removeIf([](QChar c) { return c.category() == QChar::Other_Control; });
+        return text;
+    }
+    case QMetaType::QVariantList: {
+        QVariantList list = value.toList().mid(0, MaxList);
+        for (QVariant &item : list)
+            item = sanitized(item, depth + 1);
+        return list;
+    }
+    case QMetaType::QVariantMap: {
+        QVariantMap map;
+        const QVariantMap source = value.toMap();
+        for (auto it = source.cbegin(); it != source.cend() && map.size() < MaxList; ++it)
+            map.insert(it.key().left(64), sanitized(it.value(), depth + 1));
+        return map;
+    }
+    default:
+        return value;
+    }
+}
+
 void HostConnection::handleLine(const QByteArray &line) {
+    if (line.size() > MaxLine)
+        return;
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
         return;
-    const QVariantMap object = document.object().toVariantMap();
+    QVariantMap object = sanitized(document.object().toVariantMap()).toMap();
     const QString type = object.value("type").toString();
 
     if (type == "hello") {
+        // The CPU page builds one card per thread.
+        if (object.contains("threads"))
+            object["threads"] = qBound(0, object.value("threads").toInt(), MaxThreads);
         m_hello = object;
         m_retryDelay = 2;
         emit helloChanged();
@@ -172,8 +218,9 @@ void HostConnection::handleLine(const QByteArray &line) {
     series("dec", gpu.value("dec"));
     series("vramUsed", memory.value("vram_used").isNull() ? QVariant() : QVariant(memory.value("vram_used").toDouble() / (1024.0 * 1024 * 1024)));
 
-    const QVariantList threads = cpu.value("threads").toList();
-    const QVariantList kernel = cpu.value("threads_kernel").toList();
+    // One history per CPU thread, so a bogus count can't eat memory.
+    const QVariantList threads = cpu.value("threads").toList().mid(0, MaxThreads);
+    const QVariantList kernel = cpu.value("threads_kernel").toList().mid(0, MaxThreads);
     while (m_threads.size() < threads.size())
         m_threads.append(QList<double>());
     while (m_threadsKernel.size() < kernel.size())
@@ -185,7 +232,7 @@ void HostConnection::handleLine(const QByteArray &line) {
     series("cpuKernel", split.isEmpty() ? QVariant() : QVariant(split.value("system").toDouble() + split.value("irq").toDouble()));
     ++m_sampleCount;
 
-    m_throttles.append(object.value("throttling").toList());
+    m_throttles.append(object.value("throttling").toList().mid(0, 16));
     while (m_throttles.size() > HistoryLength)
         m_throttles.removeFirst();
     if (!m_paused)

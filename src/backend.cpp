@@ -133,7 +133,10 @@ QStringList Backend::loadHosts(const QStringList &arguments, const QString &conf
     if (file.open(QIODevice::ReadOnly)) {
         for (const QByteArray &raw : file.readAll().split('\n')) {
             const QString line = QString::fromUtf8(raw).section('#', 0, 0).trimmed();
-            if (!line.isEmpty() && !hosts.contains(line))
+            // The file is plain text anyone with your account can edit;
+            // a line ssh would read as an option is skipped like a bad
+            // name typed into the window.
+            if (!line.isEmpty() && validHostName(line) && !hosts.contains(line))
                 hosts.append(line);
         }
     }

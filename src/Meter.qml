@@ -12,14 +12,14 @@ RowLayout {
     spacing: 10
     Layout.fillWidth: true
 
-    Text {
+    PlainText {
         text: meter.label
         color: S.dim
         font.pixelSize: 12
         Layout.preferredWidth: 104
         elide: Text.ElideRight
     }
-    Text {
+    PlainText {
         text: meter.value
         color: S.text
         font.pixelSize: 12

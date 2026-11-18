@@ -1,0 +1,19 @@
+#!/bin/sh
+# bin/deb [ubuntu release ...]: .deb packages built in clean Ubuntu
+# containers, into dist/. Defaults to the supported LTS releases.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+[ $# -gt 0 ] || set -- 22.04 24.04 26.04
+BUILD_DEPS="build-essential dpkg-dev qmake6 qt6-base-dev qt6-declarative-dev libqt6opengl6-dev"
+
+for release in "$@"; do
+    docker run --rm -v "$ROOT:/src:ro" -v "$ROOT/dist:/out" -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 \
+        "ubuntu:$release" sh -c "
+            apt-get update -qq >/dev/null &&
+            apt-get install -y -qq --no-install-recommends $BUILD_DEPS >/dev/null &&
+            { apt-get install -y -qq --no-install-recommends qt6-qpa-plugins >/dev/null 2>&1 || true; } &&
+            cp -r /src /tmp/auspex && rm -rf /tmp/auspex/build &&
+            /tmp/auspex/pkgbuild/deb/build.sh /out &&
+            chown $(id -u):$(id -g) /out/*.deb"
+done

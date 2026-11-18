@@ -41,7 +41,7 @@ RowLayout {
                 values: root.host ? root.host.npuHistory : []
                 color: S.npu
             }
-            Text {
+            PlainText {
                 text: !root.npu ? qsTr("No NPU found")
                      : qsTr("Power %1 · state %2").arg(F.watts(root.npu.power_w)).arg(root.npu.state || "—")
                 color: S.dim; font.pixelSize: 12
@@ -59,7 +59,7 @@ RowLayout {
         ColumnLayout {
             anchors.fill: parent
             spacing: 6
-            Text {
+            PlainText {
                 visible: root.intel
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -76,7 +76,7 @@ RowLayout {
                 maximum: root.powerScale
                 color: root.throttling.length ? S.warn : S.text
             }
-            Text {
+            PlainText {
                 Layout.fillWidth: true
                 text: root.throttling.length ? qsTr("Throttling: %1").arg(root.throttling.join(", "))
                      : root.tegra && root.gpu.power_mode ? qsTr("No throttling · mode %1").arg(root.gpu.power_mode)
@@ -123,8 +123,8 @@ RowLayout {
                 delegate: ColumnLayout {
                     required property var modelData
                     spacing: 2
-                    Text { text: modelData.name; color: S.dim; font.pixelSize: 11 }
-                    Text {
+                    PlainText { text: modelData.name; color: S.dim; font.pixelSize: 11 }
+                    PlainText {
                         text: qsTr("↓ %1   ↑ %2").arg(F.rate(modelData.rx_bps)).arg(F.rate(modelData.tx_bps))
                         color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold
                     }

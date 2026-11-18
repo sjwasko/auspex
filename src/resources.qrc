@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="PlainText.qml">PlainText.qml</file>
         <file alias="Panel.qml">Panel.qml</file>
         <file alias="Meter.qml">Meter.qml</file>
         <file alias="Stat.qml">Stat.qml</file>

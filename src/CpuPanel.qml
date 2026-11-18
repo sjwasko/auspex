@@ -49,7 +49,7 @@ Panel {
                     Layout.fillHeight: true
                     Layout.preferredWidth: 40
                     spacing: 5
-                    Text { text: modelData.label; color: modelData.color; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter }
+                    PlainText { text: modelData.label; color: modelData.color; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter }
                     LedBar {
                         Layout.fillHeight: true
                         Layout.preferredWidth: 22
@@ -59,7 +59,7 @@ Panel {
                         gap: 2
                         value: modelData.fraction
                     }
-                    Text { text: modelData.text; color: S.text; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
+                    PlainText { text: modelData.text; color: S.text; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
                 }
             }
 
@@ -83,7 +83,7 @@ Panel {
                                 required property var modelData
                                 spacing: 5
                                 Rectangle { width: 12; height: 2; color: modelData[1]; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: modelData[0]; color: S.dim; font.pixelSize: 11 }
+                                PlainText { text: modelData[0]; color: S.dim; font.pixelSize: 11 }
                             }
                         }
                     }
@@ -98,7 +98,7 @@ Panel {
                         Layout.fillHeight: true
                         Repeater {
                             model: ["100%", "50%", "0%"]
-                            delegate: Text {
+                            delegate: PlainText {
                                 required property var modelData
                                 required property int index
                                 y: index * (parent.height - height) / 2
@@ -130,7 +130,7 @@ Panel {
                         Layout.fillHeight: true
                         Repeater {
                             model: ["110°", "55°", "0°"]
-                            delegate: Text {
+                            delegate: PlainText {
                                 required property var modelData
                                 required property int index
                                 y: index * (parent.height - height) / 2
@@ -153,8 +153,8 @@ Panel {
                 ColumnLayout {
                     spacing: 0
                     Layout.preferredWidth: 72
-                    Text { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(index) : qsTr("Cores"); color: S.dim; font.pixelSize: 11 }
-                    Text {
+                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(index) : qsTr("Cores"); color: S.dim; font.pixelSize: 11 }
+                    PlainText {
                         text: F.mhz(root.cpu.ccd_mhz ? root.cpu.ccd_mhz[index] : null)
                         color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold
                     }

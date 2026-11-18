@@ -18,7 +18,7 @@ Rectangle {
     border.color: S.border
     radius: theme.radius
 
-    Text {
+    PlainText {
         id: titleText
         anchors { left: parent.left; top: parent.top; leftMargin: 14; topMargin: 11 }
         text: panel.title
@@ -26,14 +26,14 @@ Rectangle {
         font.pixelSize: 13
         font.weight: Font.DemiBold
     }
-    Text {
+    PlainText {
         anchors { left: titleText.right; baseline: titleText.baseline; leftMargin: 8; right: valueText.left; rightMargin: 8 }
         text: panel.note
         color: S.dim
         font.pixelSize: 11
         elide: Text.ElideRight
     }
-    Text {
+    PlainText {
         id: valueText
         anchors { right: parent.right; baseline: titleText.baseline; rightMargin: 14 }
         text: panel.value
@@ -41,7 +41,7 @@ Rectangle {
         font.pixelSize: 18
         font.weight: Font.DemiBold
     }
-    Text {
+    PlainText {
         visible: panel.drillable
         anchors { right: valueText.left; baseline: titleText.baseline; rightMargin: 12 }
         text: qsTr("Details ›")

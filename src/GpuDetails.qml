@@ -254,7 +254,7 @@ Flickable {
                     frameColor: S.frame
                     offset: root.offset
                 }
-                Text {
+                PlainText {
                     anchors.centerIn: parent
                     visible: !root.hasPower
                     width: parent.width - 40
@@ -346,9 +346,9 @@ Flickable {
                             required property var modelData
                             Layout.fillWidth: true
                             spacing: 10
-                            Text { text: qsTranslate("Clock", modelData.name); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 110 }
-                            Text { text: F.mhz(modelData.mhz); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
-                            Text { text: root.clockLevels(modelData); color: S.faint; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                            PlainText { text: qsTranslate("Clock", modelData.name); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 110 }
+                            PlainText { text: F.mhz(modelData.mhz); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                            PlainText { text: root.clockLevels(modelData); color: S.faint; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -364,7 +364,7 @@ Flickable {
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 7
-                    Text {
+                    PlainText {
                         visible: !(root.info.throttle_kinds || []).length
                         text: qsTr("This GPU doesn't report why it slows down.")
                         color: S.dim; font.pixelSize: 12
@@ -378,7 +378,7 @@ Flickable {
                             Layout.fillWidth: true
                             spacing: 10
                             Rectangle { width: 8; height: 8; radius: 4; color: now ? S.warn : seconds ? Qt.darker(S.warn, 2) : S.track }
-                            Text { text: qsTranslate("Throttle", modelData); color: now ? S.warn : S.dim; font.pixelSize: 12; Layout.preferredWidth: 140; elide: Text.ElideRight }
+                            PlainText { text: qsTranslate("Throttle", modelData); color: now ? S.warn : S.dim; font.pixelSize: 12; Layout.preferredWidth: 140; elide: Text.ElideRight }
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 5
@@ -389,7 +389,7 @@ Flickable {
                                     height: parent.height; radius: 2; color: S.warn
                                 }
                             }
-                            Text { text: qsTr("%1 s").arg(seconds); color: S.text; font.pixelSize: 12; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight }
+                            PlainText { text: qsTr("%1 s").arg(seconds); color: S.text; font.pixelSize: 12; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight }
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -409,7 +409,7 @@ Flickable {
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 8
-                    Text { text: qsTr("Activity per column"); color: S.dim; font.pixelSize: 11 }
+                    PlainText { text: qsTr("Activity per column"); color: S.dim; font.pixelSize: 11 }
                     Row {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 70
@@ -458,8 +458,8 @@ Flickable {
                             required property var modelData
                             Layout.fillWidth: true
                             spacing: 10
-                            Text { text: qsTranslate("Device", modelData[0]); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 120 }
-                            Text { text: modelData[1]; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                            PlainText { text: qsTranslate("Device", modelData[0]); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 120 }
+                            PlainText { text: modelData[1]; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -488,7 +488,7 @@ Flickable {
                         model: root.splitColumns
                                ? [[qsTr("PID"), 80, "l"], [qsTr("Name"), -1, "l"], [qsTr("GPU"), 70, "r"], [qsTr("Engines"), 220, "l"], [qsTr("GTT"), 100, "r"], [qsTr("VRAM"), 100, "r"], [qsTr("Total"), 100, "r"], [qsTr("CPU"), 70, "r"]]
                                : [[qsTr("PID"), 80, "l"], [qsTr("Name"), -1, "l"], [qsTr("GPU"), 70, "r"], [qsTr("Engines"), 220, "l"], [root.intel ? qsTr("Memory") : qsTr("VRAM"), 110, "r"], [qsTr("CPU"), 70, "r"]]
-                        delegate: Text {
+                        delegate: PlainText {
                             required property var modelData
                             text: modelData[0]
                             color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold
@@ -498,7 +498,7 @@ Flickable {
                         }
                     }
                 }
-                Text {
+                PlainText {
                     visible: root.gpuProcs.length === 0
                     text: root.nvidia ? qsTr("No process is using the GPU.")
                         : root.tegra ? qsTr("Jetson's GPU driver (nvgpu) shows which processes use the GPU only to root, so auspex can't list them.")
@@ -515,14 +515,14 @@ Flickable {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 26
                         spacing: 8
-                        Text { text: "" + modelData.pid; color: S.text; font.pixelSize: 12; Layout.preferredWidth: 80 }
-                        Text { text: modelData.name; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
-                        Text { text: (modelData.gpu_estimated ? "~" : "") + F.pct(modelData.gpu); color: modelData.gpu > 0 ? S.gpu : S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
-                        Text { text: root.engineText(modelData); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 220; elide: Text.ElideRight }
-                        Text { visible: root.splitColumns; text: F.bytes(modelData.kfd && !modelData.gpu_gtt ? modelData.kfd.mem : modelData.gpu_gtt); color: S.gpu; font.pixelSize: 12; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
-                        Text { text: F.bytes(root.intel ? modelData.gpu_mem : modelData.gpu_vram); color: S.vram; font.pixelSize: 12; Layout.preferredWidth: root.splitColumns ? 100 : 110; horizontalAlignment: Text.AlignRight }
-                        Text { visible: root.splitColumns; text: F.bytes(modelData.gpu_mem); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
-                        Text { text: F.pct(modelData.cpu, 1); color: S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: "" + modelData.pid; color: S.text; font.pixelSize: 12; Layout.preferredWidth: 80 }
+                        PlainText { text: modelData.name; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                        PlainText { text: (modelData.gpu_estimated ? "~" : "") + F.pct(modelData.gpu); color: modelData.gpu > 0 ? S.gpu : S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: root.engineText(modelData); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 220; elide: Text.ElideRight }
+                        PlainText { visible: root.splitColumns; text: F.bytes(modelData.kfd && !modelData.gpu_gtt ? modelData.kfd.mem : modelData.gpu_gtt); color: S.gpu; font.pixelSize: 12; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: F.bytes(root.intel ? modelData.gpu_mem : modelData.gpu_vram); color: S.vram; font.pixelSize: 12; Layout.preferredWidth: root.splitColumns ? 100 : 110; horizontalAlignment: Text.AlignRight }
+                        PlainText { visible: root.splitColumns; text: F.bytes(modelData.gpu_mem); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: F.pct(modelData.cpu, 1); color: S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
                     }
                 }
             }

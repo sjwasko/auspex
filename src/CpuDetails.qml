@@ -66,9 +66,9 @@ Flickable {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: qsTr("CPU"); color: S.text; font.pixelSize: 26; font.weight: Font.Bold }
+                    PlainText { text: qsTr("CPU"); color: S.text; font.pixelSize: 26; font.weight: Font.Bold }
                     Item { Layout.fillWidth: true }
-                    Text { text: root.hello.cpu_model || ""; color: S.dim; font.pixelSize: 13 }
+                    PlainText { text: root.hello.cpu_model || ""; color: S.dim; font.pixelSize: 13 }
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -80,19 +80,19 @@ Flickable {
                         gap: 3
                         value: (root.cpu.util || 0) / 100
                     }
-                    Text {
+                    PlainText {
                         text: F.pct(root.cpu.util, 1)
                         color: S.cpu; font.pixelSize: 22; font.weight: Font.DemiBold
                         Layout.preferredWidth: 80
                         horizontalAlignment: Text.AlignRight
                     }
                 }
-                Text { text: qsTr("%1 logical processors").arg(root.hello.threads || 0); color: S.dim; font.pixelSize: 13 }
+                PlainText { text: qsTr("%1 logical processors").arg(root.hello.threads || 0); color: S.dim; font.pixelSize: 13 }
 
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: 6
-                    Text { text: qsTr("% Utilization by logical processor"); color: S.dim; font.pixelSize: 13 }
+                    PlainText { text: qsTr("% Utilization by logical processor"); color: S.dim; font.pixelSize: 13 }
                     Item { Layout.fillWidth: true }
                     Row {
                         spacing: 14
@@ -102,7 +102,7 @@ Flickable {
                                 required property var modelData
                                 spacing: 5
                                 Rectangle { width: 12; height: 2; color: modelData[1]; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: modelData[0]; color: S.dim; font.pixelSize: 11 }
+                                PlainText { text: modelData[0]; color: S.dim; font.pixelSize: 11 }
                             }
                         }
                     }
@@ -176,8 +176,8 @@ Flickable {
                             Layout.fillWidth: true
                             Layout.columnSpan: 2
                             spacing: 16
-                            Text { text: modelData[0]; color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 140 }
-                            Text { text: modelData[1]; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                            PlainText { text: modelData[0]; color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 140 }
+                            PlainText { text: modelData[1]; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                         }
                     }
                 }
@@ -215,7 +215,7 @@ Flickable {
                 title: qsTr("Core power")
                 note: qsTr("all %1 cores, last 2 min").arg(root.cores.length)
                 value: F.watts(root.sum(root.cpu.core_w))
-                Text {
+                PlainText {
                     anchors.centerIn: parent
                     visible: !root.cpu.core_w
                     width: parent.width - 40
@@ -266,15 +266,15 @@ Flickable {
                     Layout.fillWidth: true
                     Layout.topMargin: 6
                     spacing: 14
-                    Text { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(ccdSection.index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(ccdSection.index) : qsTr("Cores"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
-                    Text {
+                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(ccdSection.index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(ccdSection.index) : qsTr("Cores"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    PlainText {
                         text: qsTr("%1 cores · %2 threads · one shared L3 cache").arg(ccdSection.stats.cores).arg(ccdSection.stats.threads)
                         color: S.dim; font.pixelSize: 12
                     }
                     Item { Layout.fillWidth: true }
-                    Text { text: qsTr("%1 busy").arg(F.pct(ccdSection.stats.util)); color: S.cpu; font.pixelSize: 13; font.weight: Font.DemiBold }
-                    Text { text: F.mhz(ccdSection.stats.mhz); color: S.text; font.pixelSize: 13 }
-                    Text { text: F.watts(ccdSection.stats.watts); color: S.text; font.pixelSize: 13 }
+                    PlainText { text: qsTr("%1 busy").arg(F.pct(ccdSection.stats.util)); color: S.cpu; font.pixelSize: 13; font.weight: Font.DemiBold }
+                    PlainText { text: F.mhz(ccdSection.stats.mhz); color: S.text; font.pixelSize: 13 }
+                    PlainText { text: F.watts(ccdSection.stats.watts); color: S.text; font.pixelSize: 13 }
                 }
 
                 GridLayout {

@@ -68,7 +68,7 @@ Panel {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Text { visible: !root.unified; text: qsTr("RAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
+            PlainText { visible: !root.unified; text: qsTr("RAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: root.unified ? 22 : 14
@@ -95,7 +95,7 @@ Panel {
             visible: !root.unified && root.vramTotal > 0
             Layout.fillWidth: true
             spacing: 10
-            Text { text: qsTr("VRAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
+            PlainText { text: qsTr("VRAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 14
@@ -109,7 +109,7 @@ Panel {
                     Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                 }
             }
-            Text {
+            PlainText {
                 text: qsTr("%1 of %2").arg(F.bytes(root.vramUsed)).arg(F.bytes(root.vramTotal, 0))
                 color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold
             }
@@ -125,8 +125,8 @@ Panel {
                     visible: modelData.detail !== ""
                     spacing: 6
                     Rectangle { width: 10; height: 10; radius: Math.min(2, theme.radius); color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: modelData.label; color: S.dim; font.pixelSize: 12 }
-                    Text { text: modelData.detail; color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    PlainText { text: modelData.label; color: S.dim; font.pixelSize: 12 }
+                    PlainText { text: modelData.detail; color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold }
                 }
             }
         }
@@ -150,7 +150,7 @@ Panel {
             ColumnLayout {
                 visible: !root.unified || root.split
                 spacing: 2
-                Text { text: root.unified ? qsTr("GPU memory, last 2 min") : qsTr("VRAM, last 2 min"); color: S.dim; font.pixelSize: 11 }
+                PlainText { text: root.unified ? qsTr("GPU memory, last 2 min") : qsTr("VRAM, last 2 min"); color: S.dim; font.pixelSize: 11 }
                 Graph {
                     Layout.preferredWidth: 220
                     Layout.preferredHeight: 30

@@ -27,12 +27,12 @@ Rectangle {
         gridColumns: 6
         offset: box.offset
     }
-    Text {
+    PlainText {
         anchors { left: parent.left; top: parent.top; margins: 5 }
         text: box.label
         color: S.dim; font.pixelSize: 10; font.weight: Font.DemiBold
     }
-    Text {
+    PlainText {
         anchors { right: parent.right; top: parent.top; margins: 5 }
         text: F.pct(box.util)
         color: box.util > 85 ? S.bad : S.text

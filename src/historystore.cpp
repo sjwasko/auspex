@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSqlError>
@@ -25,10 +26,21 @@ const QStringList &HistoryStore::peaks() {
 
 HistoryStore::HistoryStore(const QString &directory, QObject *parent)
     : QObject(parent), m_path(directory + "/history.db") {
+    // A year of host and process names is nobody else's business: the
+    // folder is yours alone, and the database (SQLite gives its -wal and
+    // -shm files the same mode) is created private before SQLite opens it.
     QDir().mkpath(directory);
+    QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    {
+        QFile db(m_path);
+        if (!db.exists() && db.open(QIODevice::WriteOnly))
+            db.close();
+        db.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    }
     m_lock = std::make_unique<QLockFile>(directory + "/record.lock");
-    // A lock left by a crashed auspex is taken over after a minute.
-    m_lock->setStaleLockTime(60000);
+    // No time limit: a lock is taken over only when the auspex that holds
+    // it is gone (QLockFile checks its PID), never while it's still running.
+    m_lock->setStaleLockTime(0);
     openDatabase();
     tryLock();
 
@@ -430,6 +442,12 @@ QByteArray HistoryStore::csv(int gpu, double from, double to) const {
         for (int i = 0; i < columns.size(); ++i)
             cells << (q.value(1 + i).isNull() ? QString() : QString::number(q.value(1 + i).toDouble(), 'g', 6));
         QString proc = q.value(columns.size() + 1).toString();
+        proc.removeIf([](QChar c) { return c.category() == QChar::Other_Control; });
+        // Process names come from other people's machines. A spreadsheet
+        // runs a cell starting with = + - or @ as a formula, so those are
+        // prefixed with ' to stay text.
+        if (!proc.isEmpty() && QString("=+-@").contains(proc.front()))
+            proc.prepend('\'');
         proc.replace('"', "\"\"");
         cells << (proc.isEmpty() ? QString() : "\"" + proc + "\"");
         data += cells.join(',').toUtf8() + "\n";
@@ -448,7 +466,12 @@ QString HistoryStore::exportPath(int gpu, double from, double to) const {
         dir = QDir::homePath();
     const QString stamp = QDateTime::fromSecsSinceEpoch(qint64(from)).toString("yyyyMMdd-HHmm") + "-" +
                           QDateTime::fromSecsSinceEpoch(qint64(to)).toString("yyyyMMdd-HHmm");
-    return dir + "/auspex-" + host + "-" + stamp + ".csv";
+    // A second export of the same minutes gets its own name rather than
+    // replacing the first.
+    QString path = dir + "/auspex-" + host + "-" + stamp + ".csv";
+    for (int n = 2; QFileInfo::exists(path); ++n)
+        path = dir + "/auspex-" + host + "-" + stamp + "-" + QString::number(n) + ".csv";
+    return path;
 }
 
 QString HistoryStore::exportCsv(int gpu, double from, double to, const QString &file) const {

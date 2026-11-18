@@ -108,7 +108,14 @@ the service runs, and takes over when it stops.
 bin/build      # build/auspex
 bin/test       # Qt tests, including one run of the real agent
 bin/install    # makepkg -fsi: installs auspex and its launcher entry
+bin/deb        # .deb packages for Ubuntu 22.04, 24.04 and 26.04 in dist/ (needs Docker)
 ```
+
+On Ubuntu, install a package from `dist/` with
+`sudo apt install ./auspex_<version>~ubuntu<release>_amd64.deb`; apt pulls in
+the Qt 6 libraries and QML modules. To build there by hand instead:
+`sudo apt install build-essential qmake6 qt6-base-dev qt6-declarative-dev
+libqt6opengl6-dev`, then `bin/build`. The version lives in `pkgbuild/PKGBUILD`.
 
 `AUSPEX_SCREENSHOT=out.png [AUSPEX_SCREENSHOT_SIZE=944x504] build/auspex host`
 renders the whole window, dialogs included, after a few samples and quits; add
@@ -132,6 +139,19 @@ little. Its driver shows per-process GPU use and memory traffic only to root,
 so auspex leaves those out and says so. On Intel, the system-wide engine counters (the i915 perf PMU) and RAPL power
 need root, so auspex shows engine time for your own processes and says power
 needs root.
+
+## Security
+
+A watched host is not trusted. Everything its agent sends is cut down before
+use (lines to 1 MiB, strings to 256 characters with control characters
+removed, lists to 1,024 items), and every label shows text as written, so a
+process named `<img src=...>` can't make the window load anything. CSV
+exports keep a leading `=`, `+`, `-` or `@` from running as a spreadsheet
+formula. Host names that ssh would read as options are refused, wherever
+they come from, and ssh keeps its usual host-key checks (`BatchMode` fails on
+an unknown key rather than accepting it). Python runs the agent with `-I`, so
+nothing in the current directory is imported. History is readable only by
+you (`~/.local/share/auspex`, mode 700).
 
 ## Limits
 
