@@ -42,6 +42,7 @@ Linux and macOS.
 | Omarchy / Arch Linux | `bin/install` (PKGBUILD) |
 | Ubuntu 22.04, 24.04, 26.04 | `.deb` from `bin/deb` |
 | macOS on Apple silicon | `.dmg` from `bin/macos` |
+| Android 8 and later (phones, over Tailscale) | `.apk` from `android/` |
 
 | Watches | Needs on the host |
 |---|---|
@@ -66,6 +67,22 @@ Applications. The app is signed ad hoc, not notarized, so the first time
 right-click it and choose Open (or run `xattr -dr com.apple.quarantine
 /Applications/auspex.app`). The bundled app runs on the macOS release its Qt
 was built for: Homebrew builds for the Mac it's on.
+
+**Android:** the phone app is a separate, smaller client in `android/`
+(Kotlin, Jetpack Compose, and JSch for SSH, since Android has no ssh
+command). Build it with `cd android && ./gradlew assembleRelease` (needs
+JDK 17+ and the Android SDK), or install `auspex-<version>-android.apk` from
+a release. It shows each host's CPU, GPU, memory, processes, network and
+disk live; history and root mode stay on the desktop. To set it up:
+
+1. Turn on Tailscale on the phone.
+2. In auspex, tap the key at the top and add that line to
+   `~/.ssh/authorized_keys` on each machine you want to watch. The key is
+   made on the phone and never leaves it.
+3. Tap **+** and enter `you@machine`, where machine is its Tailscale name.
+   The first time, auspex shows the host's key fingerprint for you to check
+   (`ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub` on the host) before
+   trusting it. A key that later changes is refused.
 
 ## Use
 
@@ -231,6 +248,7 @@ bin/test       # Qt tests, including a run of the real agent
 bin/install    # Arch package
 bin/deb        # Ubuntu packages (Docker)
 bin/macos      # macOS app and dmg (Homebrew Qt)
+cd android && ./gradlew assembleRelease   # Android APK
 ```
 
 `AUSPEX_TEST_SUDO_FILE=<file with the sudo password> build/tests/auspex_tests
