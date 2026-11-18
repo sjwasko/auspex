@@ -293,7 +293,14 @@ ApplicationWindow {
                     }
 
                     Item { Layout.fillHeight: true }
-                    PlainText { text: qsTr("? for shortcuts"); color: S.faint; font.pixelSize: 11 }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        PlainText { text: qsTr("? for shortcuts"); color: S.faint; font.pixelSize: 11 }
+                        Item { Layout.fillWidth: true }
+                        // Set from the PKGBUILD's pkgver in main.cpp.
+                        PlainText { text: "v" + Qt.application.version; color: S.faint; font.pixelSize: 11 }
+                    }
                 }
             }
 
