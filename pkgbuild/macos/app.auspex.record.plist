@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Records GPU history while the window is closed: the Mac's counterpart
+     of auspex-record.service. Copy to ~/Library/LaunchAgents, then
+     launchctl load ~/Library/LaunchAgents/app.auspex.record.plist -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>app.auspex.record</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/auspex.app/Contents/MacOS/auspex</string>
+        <string>record</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

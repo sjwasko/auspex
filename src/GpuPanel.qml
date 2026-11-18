@@ -16,6 +16,7 @@ Panel {
     readonly property bool nvidia: info.vendor === "nvidia"
     readonly property bool tegra: info.vendor === "tegra"
     readonly property bool intel: info.vendor === "intel"
+    readonly property bool apple: info.vendor === "apple"
     function engine(name) {
         var list = gpu.engines || []
         for (var i = 0; i < list.length; i++) if (list[i].name === name) return list[i].busy
@@ -41,7 +42,7 @@ Panel {
             Graph {
                 anchors { fill: parent; margins: 1 }
                 values: root.host ? root.host.gpuHistory : []
-                values2: root.nvidia ? (root.hist.memBusy || []) : (root.hist.media || [])
+                values2: root.nvidia ? (root.hist.memBusy || []) : root.apple ? (root.hist.renderer || []) : (root.hist.media || [])
                 color: S.gpu
                 color2: S.vram
                 offset: root.host ? root.host.sampleCount : 0
@@ -49,12 +50,14 @@ Panel {
         }
 
         Meter {
+            visible: !root.apple
             label: qsTr("Shader clock")
             value: root.hello.gpu_max_mhz ? qsTr("%1 / %2").arg(F.num(root.gpu.mhz)).arg(F.mhz(root.hello.gpu_max_mhz)) : F.mhz(root.gpu.mhz)
             fraction: root.hello.gpu_max_mhz ? (root.gpu.mhz || 0) / root.hello.gpu_max_mhz : -1
             color: S.gpu
         }
         Meter {
+            visible: !root.apple
             label: root.intel ? qsTr("CPU package") : qsTr("Temperature")
             value: root.gpu.fan !== null && root.gpu.fan !== undefined
                    ? qsTr("%1 · fan %2").arg(F.temp(root.gpu.temp_c)).arg(F.pct(root.gpu.fan)) : F.temp(root.gpu.temp_c)
@@ -65,7 +68,7 @@ Panel {
         // Jetson has one rail for its CPU, GPU and vision engines together.
         // NVIDIA reports the board against its limit, when it has a sensor.
         Meter {
-            visible: !root.nvidia && !root.intel
+            visible: !root.nvidia && !root.intel && !root.apple
             label: root.tegra ? qsTr("CPU+GPU rail") : qsTr("Graphics power")
             value: F.watts(root.gpu.gfx_w)
             fraction: root.gpu.socket_w ? (root.gpu.gfx_w || 0) / root.gpu.socket_w : -1
@@ -80,7 +83,37 @@ Panel {
             fraction: root.gpu.power_w && root.gpu.cap_w ? root.gpu.power_w / root.gpu.cap_w : (root.gpu.power_w === null ? -1 : 0)
             color: S.gpu
         }
+        // Apple's two GPU stages, and the memory Metal holds.
         Meter {
+            visible: root.apple
+            label: qsTr("Renderer")
+            value: F.pct(root.gpu.renderer)
+            fraction: (root.gpu.renderer || 0) / 100
+            color: S.gpu
+        }
+        Meter {
+            visible: root.apple
+            label: qsTr("Tiler")
+            value: F.pct(root.gpu.tiler)
+            fraction: (root.gpu.tiler || 0) / 100
+            color: S.gpu
+        }
+        Meter {
+            visible: root.apple
+            label: qsTr("GPU memory")
+            value: qsTr("%1 of %2").arg(F.bytes(root.mem.gtt_used)).arg(F.bytes(root.mem.total, 0))
+            fraction: root.mem.total ? (root.mem.gtt_used || 0) / root.mem.total : 0
+            color: S.vram
+        }
+        Meter {
+            visible: root.apple
+            label: qsTr("Clock · power · temperature")
+            value: qsTr("need root on macOS")
+            fraction: -1
+            color: S.gpu
+        }
+        Meter {
+            visible: !root.apple
             label: root.nvidia ? qsTr("Encode · decode") : root.tegra ? qsTr("Video engines") : root.intel ? qsTr("Video engine") : qsTr("Media engine")
             value: root.nvidia ? qsTr("%1 · %2").arg(F.pct(root.gpu.enc)).arg(F.pct(root.gpu.dec)) : F.pct(root.gpu.media)
             fraction: (root.gpu.media || 0) / 100
@@ -103,7 +136,7 @@ Panel {
             color: S.gpu
         }
         Meter {
-            visible: !root.nvidia && !root.tegra && !root.intel
+            visible: !root.nvidia && !root.tegra && !root.intel && !root.apple
             label: qsTr("Memory traffic")
             value: root.gpu.dram_read_mbs === null || root.gpu.dram_read_mbs === undefined ? "—"
                  : root.gpu.dram_pct !== null && root.gpu.dram_pct !== undefined

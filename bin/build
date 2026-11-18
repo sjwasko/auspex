@@ -6,6 +6,7 @@ mkdir -p "$ROOT/build"
 cd "$ROOT/build"
 
 qmake6 "$ROOT/auspex.pro"
-make -j"$(nproc)"
+make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
 
-echo "Built $ROOT/build/auspex"
+# A Mac build is an app bundle.
+[ -d "$ROOT/build/auspex.app" ] && echo "Built $ROOT/build/auspex.app" || echo "Built $ROOT/build/auspex"

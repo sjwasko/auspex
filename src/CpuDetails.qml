@@ -266,7 +266,7 @@ Flickable {
                     Layout.fillWidth: true
                     Layout.topMargin: 6
                     spacing: 14
-                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(ccdSection.index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(ccdSection.index) : qsTr("Cores"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(ccdSection.index) : root.hello.cpu_group_names && root.hello.cpu_group_names[ccdSection.index] ? qsTr("%1 cores").arg(root.hello.cpu_group_names[ccdSection.index]) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(ccdSection.index) : qsTr("Cores"); color: S.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                     PlainText {
                         text: qsTr("%1 cores · %2 threads · one shared L3 cache").arg(ccdSection.stats.cores).arg(ccdSection.stats.threads)
                         color: S.dim; font.pixelSize: 12

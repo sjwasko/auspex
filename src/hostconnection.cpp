@@ -215,6 +215,8 @@ void HostConnection::handleLine(const QByteArray &line) {
     series("dramPct", gpu.value("dram_pct"));
     series("memBusy", gpu.value("mem_busy"));
     series("enc", gpu.value("enc"));
+    series("renderer", gpu.value("renderer"));
+    series("tiler", gpu.value("tiler"));
     series("dec", gpu.value("dec"));
     series("vramUsed", memory.value("vram_used").isNull() ? QVariant() : QVariant(memory.value("vram_used").toDouble() / (1024.0 * 1024 * 1024)));
 

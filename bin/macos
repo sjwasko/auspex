@@ -1,0 +1,73 @@
+#!/bin/sh
+# bin/macos: on a Mac with Qt 6 (brew install qt), builds auspex.app with Qt
+# bundled inside, an icon and an ad-hoc signature, and
+# dist/auspex-<version>-macos.dmg.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+export PATH="/opt/homebrew/opt/qt/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+VERSION="$(sed -n 's/^pkgver=//p' "$ROOT/pkgbuild/PKGBUILD")"
+APP="$ROOT/build/auspex.app"
+
+command -v qmake6 >/dev/null || { echo "Needs Qt 6: brew install qt" >&2; exit 1; }
+
+# The app runs on the oldest macOS its Qt was built for. Homebrew builds for
+# the Mac it's on; Qt's own installer builds for older releases.
+QTLIBS="$(qmake6 -query QT_INSTALL_LIBS)"
+MINOS="$(for f in QtCore QtGui QtQml QtQuick QtQuickControls2 QtSql; do
+    vtool -show-build "$QTLIBS/$f.framework/$f" 2>/dev/null | awk '/minos/ {print $2; exit}'
+done | sort -t. -k1,1n -k2,2n | tail -1)"
+export AUSPEX_MACOS_MIN="${MINOS:-13.0}"
+
+# A fresh build, so the deployment target and the bundled frameworks match.
+[ -d "$ROOT/build" ] && rm -rf "$ROOT/build"
+"$ROOT/bin/build" > /dev/null
+
+# The icon: the SVG rendered by Quick Look, then every size macOS asks for.
+ICONSET="$ROOT/build/auspex.iconset"
+mkdir -p "$ICONSET"
+qlmanage -t -s 1024 -o "$ROOT/build" "$ROOT/pkgbuild/auspex.svg" > /dev/null 2>&1
+SOURCE="$ROOT/build/auspex.svg.png"
+[ -s "$SOURCE" ] || { echo "Quick Look couldn't render pkgbuild/auspex.svg" >&2; exit 1; }
+for size in 16 32 128 256 512; do
+    for scale in 1 2; do
+        px=$((size * scale))
+        if [ "$scale" = 2 ]; then name="icon_${size}x${size}@2x.png"; else name="icon_${size}x${size}.png"; fi
+        sips -z "$px" "$px" "$SOURCE" --out "$ICONSET/$name" > /dev/null
+        [ -s "$ICONSET/$name" ] || { echo "sips couldn't write $name" >&2; exit 1; }
+    done
+done
+mkdir -p "$APP/Contents/Resources"
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/auspex.icns"
+
+PLIST="$APP/Contents/Info.plist"
+plutil -replace CFBundleIconFile -string auspex "$PLIST"
+plutil -replace CFBundleIdentifier -string app.auspex "$PLIST"
+plutil -replace CFBundleName -string auspex "$PLIST"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
+plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
+plutil -replace LSMinimumSystemVersion -string "$AUSPEX_MACOS_MIN" "$PLIST"
+plutil -replace NSHighResolutionCapable -bool true "$PLIST"
+
+# Qt's frameworks and the QML modules the window imports, copied into the
+# bundle so it runs on a Mac without Homebrew; then an ad-hoc signature,
+# which Apple silicon requires of every binary.
+macdeployqt "$APP" -qmldir="$ROOT/src" -always-overwrite > /dev/null
+# `auspex history`, `export` and screenshots draw offscreen, a platform
+# macdeployqt leaves out. And the binary should find Qt only inside the
+# bundle, never a different Qt that Homebrew may have later.
+mkdir -p "$APP/Contents/PlugIns/platforms"
+cp "$(qmake6 -query QT_INSTALL_PLUGINS)/platforms/libqoffscreen.dylib" "$APP/Contents/PlugIns/platforms/"
+for rpath in /opt/homebrew/lib /usr/local/lib; do
+    install_name_tool -delete_rpath "$rpath" "$APP/Contents/MacOS/auspex" 2>/dev/null || true
+done
+codesign --force --deep --sign - "$APP"
+
+mkdir -p "$ROOT/dist"
+DMG="$ROOT/dist/auspex-$VERSION-macos.dmg"
+STAGE="$(mktemp -d)"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "auspex $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" > /dev/null
+rm -r "$STAGE"
+echo "$DMG"

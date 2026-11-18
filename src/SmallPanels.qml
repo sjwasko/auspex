@@ -19,6 +19,9 @@ RowLayout {
     readonly property bool unified: info.unified !== false
     readonly property bool tegra: info.vendor === "tegra"
     readonly property bool intel: info.vendor === "intel"
+    readonly property bool apple: info.vendor === "apple"
+    // Intel's RAPL and macOS's powermetrics are root-only.
+    readonly property bool powerNeedsRoot: intel || apple
     // A Jetson draws tens of watts, not the 120 W of a Strix Halo.
     readonly property real powerScale: tegra ? Math.max(10, (gpu.cap_w || 25) * 1.2)
                                      : unified ? Math.max(140, gpu.cap_w || 0) : Math.max(10, (gpu.cap_w || 100) * 1.1)
@@ -53,23 +56,24 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         title: qsTr("Power")
-        note: root.intel ? qsTr("needs root") : root.tegra ? qsTr("whole module") : root.unified ? qsTr("whole chip") : qsTr("GPU board")
-        value: root.intel ? "—" : root.gpu.power_w === null && !root.unified ? qsTr("No sensor") : F.watts(root.gpu.power_w !== undefined ? root.gpu.power_w : root.gpu.socket_w)
+        note: root.powerNeedsRoot ? qsTr("needs root") : root.tegra ? qsTr("whole module") : root.unified ? qsTr("whole chip") : qsTr("GPU board")
+        value: root.powerNeedsRoot ? "—" : root.gpu.power_w === null && !root.unified ? qsTr("No sensor") : F.watts(root.gpu.power_w !== undefined ? root.gpu.power_w : root.gpu.socket_w)
         valueColor: root.throttling.length ? S.warn : S.text
         ColumnLayout {
             anchors.fill: parent
             spacing: 6
             PlainText {
-                visible: root.intel
+                visible: root.powerNeedsRoot
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.Wrap
-                text: qsTr("Intel's power counter (RAPL) is readable only by root.")
+                text: root.apple ? qsTr("macOS reports power only to root (powermetrics).")
+                                 : qsTr("Intel's power counter (RAPL) is readable only by root.")
                 color: S.dim; font.pixelSize: 12
             }
             Graph {
-                visible: !root.intel
+                visible: !root.powerNeedsRoot
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 values: root.host ? root.host.powerHistory : []

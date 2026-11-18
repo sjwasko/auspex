@@ -6,6 +6,13 @@ TEMPLATE = app
 
 # One version, kept in the PKGBUILD; the .deb builder reads it there too.
 VERSION = $$system(sed -n s/^pkgver=//p $$PWD/pkgbuild/PKGBUILD)
+# bin/macos sets the oldest macOS the bundled Qt supports.
+macx {
+    # app.auspex, rather than whatever Xcode's preferences on the build Mac say.
+    QMAKE_TARGET_BUNDLE_PREFIX = app
+    MACOS_MIN = $$(AUSPEX_MACOS_MIN)
+    !isEmpty(MACOS_MIN): QMAKE_MACOSX_DEPLOYMENT_TARGET = $$MACOS_MIN
+}
 DEFINES += AUSPEX_VERSION=\\\"$$VERSION\\\"
 
 HEADERS += \

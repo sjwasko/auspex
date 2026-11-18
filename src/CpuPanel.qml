@@ -153,7 +153,7 @@ Panel {
                 ColumnLayout {
                     spacing: 0
                     Layout.preferredWidth: 72
-                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(index) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(index) : qsTr("Cores"); color: S.dim; font.pixelSize: 11 }
+                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(index) : root.hello.cpu_group_names && root.hello.cpu_group_names[index] ? qsTr("%1 cores").arg(root.hello.cpu_group_names[index]) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(index) : qsTr("Cores"); color: S.dim; font.pixelSize: 11 }
                     PlainText {
                         text: F.mhz(root.cpu.ccd_mhz ? root.cpu.ccd_mhz[index] : null)
                         color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold

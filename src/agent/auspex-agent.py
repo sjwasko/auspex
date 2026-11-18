@@ -3,8 +3,10 @@
 and prints one JSON object per line on stdout.
 
 The auspex viewer pipes this script to `python3 -u -` over SSH, so the machine
-being watched needs nothing installed beyond a stock Python 3.8+. It reads only
-/proc and /sys, needs no root, and uses only the standard library.
+being watched needs nothing installed beyond a stock Python 3.8+. On Linux it
+reads only /proc and /sys; on a Mac, the Mach kernel, the I/O Registry and a
+few stock tools (ps, ioreg, netstat). It needs no root and uses only the
+standard library.
 
 The first line is {"type": "hello", ...} with facts that never change; every
 line after it is {"type": "sample", ...}. Anything that cannot be read is
@@ -1373,8 +1375,327 @@ class Agent:
         }
 
 
+# -- macOS on Apple silicon
+#
+# A Mac has no /proc or /sys. CPU time and memory come from the Mach kernel
+# through libSystem; the GPU's busy share, its memory and each app's GPU time
+# from the I/O Registry (ioreg), which any user can read; processes from ps;
+# disks from the storage drivers' counters; network from netstat. None of it
+# needs root. Clocks, temperatures and power do (powermetrics), so they are
+# reported as null, like any other reading we can't take.
+
+class VmStatistics64(C.Structure):
+    _fields_ = [("free_count", C.c_uint), ("active_count", C.c_uint), ("inactive_count", C.c_uint),
+                ("wire_count", C.c_uint), ("zero_fill_count", C.c_uint64), ("reactivations", C.c_uint64),
+                ("pageins", C.c_uint64), ("pageouts", C.c_uint64), ("faults", C.c_uint64),
+                ("cow_faults", C.c_uint64), ("lookups", C.c_uint64), ("hits", C.c_uint64),
+                ("purges", C.c_uint64), ("purgeable_count", C.c_uint), ("speculative_count", C.c_uint),
+                ("decompressions", C.c_uint64), ("compressions", C.c_uint64), ("swapins", C.c_uint64),
+                ("swapouts", C.c_uint64), ("compressor_page_count", C.c_uint), ("throttled_count", C.c_uint),
+                ("external_page_count", C.c_uint), ("internal_page_count", C.c_uint),
+                ("total_uncompressed_pages_in_compressor", C.c_uint64)]
+
+
+class SwapUsage(C.Structure):
+    _fields_ = [("total", C.c_uint64), ("avail", C.c_uint64), ("used", C.c_uint64),
+                ("pagesize", C.c_uint32), ("encrypted", C.c_bool)]
+
+
+def run(*argv):
+    """Output of a fixed system tool (never a shell), or "" if it fails."""
+    import subprocess
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=5,
+                              env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def clock_seconds(text):
+    """ps times: "1:02.50", "3:04:05", "2-03:04:05" into seconds."""
+    days, _, rest = text.strip().rpartition("-")
+    total = 0.0
+    try:
+        for part in rest.split(":"):
+            total = total * 60 + float(part)
+        return total + (int(days) * 86400 if days else 0)
+    except ValueError:
+        return None
+
+
+MAC_SKIP_NET = re.compile(r"^(lo|gif|stf|anpi|ap|awdl|llw|bridge)\d*$")
+IOREG_NUMBER = r'"%s"=(\d+)'
+
+
+class MacAgent:
+    def __init__(self):
+        self.lib = C.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        self.lib.mach_host_self.restype = C.c_uint
+        self.lib.sysctlbyname.argtypes = [C.c_char_p, C.c_void_p, C.POINTER(C.c_size_t), C.c_void_p, C.c_size_t]
+        self.lib.host_processor_info.argtypes = [C.c_uint, C.c_int, C.POINTER(C.c_uint),
+                                                 C.POINTER(C.POINTER(C.c_int)), C.POINTER(C.c_uint)]
+        self.lib.host_statistics64.argtypes = [C.c_uint, C.c_int, C.c_void_p, C.POINTER(C.c_uint)]
+        self.lib.vm_deallocate.argtypes = [C.c_uint, C.c_size_t, C.c_size_t]
+        self.host = self.lib.mach_host_self()
+        self.task = C.c_uint.in_dll(self.lib, "mach_task_self_").value
+        self.prev = {}
+        self.prev_time = None
+        self.ncpu = self.sysctl_int("hw.ncpu") or os.cpu_count() or 1
+        self.memsize = self.sysctl_int("hw.memsize")
+        self.page = self.sysctl_int("hw.pagesize") or PAGE
+        # Apple numbers the efficiency cores first, then the performance
+        # cores; each kind is its own cluster with its own L2.
+        efficiency = self.sysctl_int("hw.perflevel1.logicalcpu") or 0
+        performance = self.sysctl_int("hw.perflevel0.logicalcpu") or self.ncpu
+        if efficiency and efficiency + performance == self.ncpu:
+            self.groups = [list(range(efficiency)), list(range(efficiency, self.ncpu))]
+        else:
+            self.groups = [list(range(self.ncpu))]
+        self.cores = [{"id": i, "threads": [i], "ccd": next(g for g, m in enumerate(self.groups) if i in m)}
+                      for i in range(self.ncpu)]
+        self.gpu = {}
+
+    # sysctl by name, as an integer, a string or a structure.
+    def sysctl_raw(self, name, value):
+        size = C.c_size_t(C.sizeof(value))
+        ok = self.lib.sysctlbyname(name.encode(), C.byref(value), C.byref(size), None, 0) == 0
+        return value if ok else None
+
+    def sysctl_int(self, name):
+        value = self.sysctl_raw(name, C.c_int64(0))
+        if value is None:
+            return None
+        return value.value
+
+    def sysctl_str(self, name):
+        buf = self.sysctl_raw(name, C.create_string_buffer(256))
+        return buf.value.decode(errors="replace") if buf is not None else None
+
+    def delta(self, key, value):
+        old = self.prev.get(key)
+        self.prev[key] = value
+        return None if old is None else value - old
+
+    # -- GPU: one ioreg read gives the device's counters and every client
+    def read_gpu(self, dt):
+        text = run("/usr/sbin/ioreg", "-l", "-r", "-w0", "-c", "IOAccelerator")
+        stats = {}
+        for key in ("Device Utilization %", "Renderer Utilization %", "Tiler Utilization %",
+                    "In use system memory", "Alloc system memory"):
+            m = re.search(IOREG_NUMBER % re.escape(key), text)
+            stats[key] = int(m.group(1)) if m else None
+        model = re.search(r'"model" = "([^"]*)"', text)
+        cores = re.search(r'"gpu-core-count" = (\d+)', text)
+        # Each Metal client is its own entry naming the process that opened
+        # it, with the GPU time each of its command queues has used so far.
+        per_pid = {}
+        for chunk in text.split("+-o ")[1:]:
+            creator = re.search(r'"IOUserClientCreator" = "pid (\d+), ', chunk)
+            if creator:
+                used = sum(int(n) for n in re.findall(r'"accumulatedGPUTime"=(\d+)', chunk))
+                pid = int(creator.group(1))
+                per_pid[pid] = per_pid.get(pid, 0) + used
+        busy = {}
+        for pid, ns in per_pid.items():
+            d = self.delta(("gpu", pid), ns)
+            if d is not None and d > 0 and dt:
+                busy[pid] = round(min(100.0, d / 1e7 / dt), 1)
+        for key in [k for k in self.prev if k[0] == "gpu" and k[1] not in per_pid]:
+            del self.prev[key]
+        return {"stats": stats, "model": model.group(1) if model else None,
+                "cores": int(cores.group(1)) if cores else None, "busy": busy, "clients": set(per_pid)}
+
+    # -- CPU: per-core ticks from the Mach host
+    def cpu(self, dt):
+        count, info, size = C.c_uint(), C.POINTER(C.c_int)(), C.c_uint()
+        threads, kernel, totals = [], [], [0, 0, 0, 0]
+        if self.lib.host_processor_info(self.host, 2, C.byref(count), C.byref(info), C.byref(size)) == 0:
+            for cpu in range(count.value):
+                user, system, idle, nice = (info[cpu * 4 + i] for i in range(4))
+                for i, v in enumerate((user, system, idle, nice)):
+                    totals[i] += v
+                d_busy = self.delta(("cpu", cpu, "busy"), user + system + nice)
+                d_idle = self.delta(("cpu", cpu, "idle"), idle)
+                d_sys = self.delta(("cpu", cpu, "sys"), system)
+                span = (d_busy or 0) + (d_idle or 0)
+                threads.append(round(100.0 * d_busy / span, 1) if d_busy is not None and span > 0 else None)
+                kernel.append(round(100.0 * d_sys / span, 1) if d_sys is not None and span > 0 else None)
+            self.lib.vm_deallocate(self.task, C.cast(info, C.c_void_p).value, size.value * C.sizeof(C.c_int))
+        user, system, idle, nice = totals
+        d = {k: self.delta(("cpusplit", k), v) for k, v in
+             {"user": user + nice, "system": system, "idle": idle}.items()}
+        span = sum(v for v in d.values() if v is not None)
+        split = util = None
+        if span > 0 and None not in d.values():
+            split = {"user": round(100.0 * d["user"] / span, 1), "system": round(100.0 * d["system"] / span, 1),
+                     "iowait": 0.0, "irq": 0.0}
+            util = round(split["user"] + split["system"], 1)
+        load = list(os.getloadavg())
+        return {
+            "split": split, "threads_kernel": kernel, "thread_mhz": [None] * len(threads),
+            "ctxt_s": None, "intr_s": None, "blocked": None,
+            "core_mhz": None, "core_w": None, "core_c0": None,
+            "util": util, "threads": threads, "ccd_mhz": [None] * len(self.groups),
+            "temp_c": None, "load": [round(x, 2) for x in load], "running": None, "tasks": None,
+        }
+
+    # -- Memory, counted the way Activity Monitor counts it
+    def memory(self, gpu):
+        vm = VmStatistics64()
+        count = C.c_uint(C.sizeof(vm) // 4)
+        out = {"total": self.memsize, "available": None, "cached": None, "swap_total": None, "swap_used": None,
+               "gtt_total": None, "gtt_used": None, "vram_total": None, "vram_used": None}
+        if self.lib.host_statistics64(self.host, 4, C.byref(vm), C.byref(count)) == 0 and self.memsize:
+            app = max(0, vm.internal_page_count - vm.purgeable_count)
+            used = (app + vm.wire_count + vm.compressor_page_count) * self.page
+            out["available"] = max(0, self.memsize - used)
+            out["cached"] = (vm.external_page_count + vm.purgeable_count) * self.page
+        swap = self.sysctl_raw("vm.swapusage", SwapUsage())
+        if swap is not None:
+            out["swap_total"], out["swap_used"] = swap.total, swap.used
+        # The GPU's share of the one pool. How much of it Metal may wire is
+        # a driver limit (iogpu.wired_limit_mb, 0 = the default) that isn't
+        # published, so no total is claimed.
+        out["gtt_used"] = gpu["stats"].get("In use system memory")
+        return out
+
+    # -- Processes from ps, with each one's GPU time from ioreg
+    def processes(self, dt, gpu):
+        procs, live = [], set()
+        for line in run("/bin/ps", "-axo", "pid=,rss=,etime=,time=,comm=").splitlines():
+            f = line.split(None, 4)
+            if len(f) < 5 or not f[0].isdigit():
+                continue
+            pid = int(f[0])
+            runtime, cpu_s = clock_seconds(f[2]), clock_seconds(f[3])
+            if cpu_s is None:
+                continue
+            live.add(pid)
+            d = self.delta(("proc", pid), cpu_s)
+            # A step backwards means the pid now belongs to a new process.
+            cpu = round(100.0 * d / dt / self.ncpu, 1) if d is not None and d >= 0 and dt else 0.0
+            busy = gpu["busy"].get(pid)
+            procs.append({"pid": pid, "name": os.path.basename(f[4].strip()) or f[4].strip(), "cpu": max(0.0, cpu),
+                          "rss": int(f[1]) * 1024, "runtime": round(runtime or 0), "gpu_mem": None,
+                          "gpu": busy, "engines": ["Metal"] if pid in gpu["clients"] else []})
+        for key in [k for k in self.prev if k[0] == "proc" and k[1] not in live]:
+            del self.prev[key]
+        top = sorted(procs, key=lambda p: -p["cpu"])[:15]
+        gpu_busy = [p for p in procs if p["gpu"]]
+        heavy = sorted(procs, key=lambda p: -p["rss"])[:3]
+        chosen = {p["pid"]: p for p in top + gpu_busy + heavy}
+        return sorted(chosen.values(), key=lambda p: (-(p["gpu"] or 0), -p["cpu"]))[:25], len(procs)
+
+    # -- Disks: bytes and busy time from each storage driver
+    def disks(self, dt):
+        out = []
+        # ioreg doesn't print a driver's BSD name, but it lists the drivers in
+        # the order the kernel numbers the disks: the first is disk0, the
+        # internal SSD that holds the system.
+        lines = run("/usr/sbin/ioreg", "-r", "-w0", "-c", "IOBlockStorageDriver").splitlines()
+        for index, line in enumerate(l for l in lines if '"Statistics" = {' in l):
+            stats = {k: int(v) for k, v in re.findall(r'"([^"]+)"=(\d+)', line)}
+            name = "disk%d" % index
+            rd, wr = stats.get("Bytes (Read)", 0), stats.get("Bytes (Write)", 0)
+            busy_ns = stats.get("Total Time (Read)", 0) + stats.get("Total Time (Write)", 0)
+            d_rd, d_wr = self.delta(("disk", name, "r"), rd), self.delta(("disk", name, "w"), wr)
+            d_busy = self.delta(("disk", name, "busy"), busy_ns)
+            out.append({"name": name,
+                        "read_bps": round(d_rd / dt) if d_rd is not None and dt else None,
+                        "write_bps": round(d_wr / dt) if d_wr is not None and dt else None,
+                        "active": min(100, round(d_busy / 1e7 / dt)) if d_busy is not None and dt else None,
+                        "root": index == 0})
+        out.sort(key=lambda d: (not d["root"], d["name"]))
+        # "/" is the sealed system volume; your files live on the data
+        # volume, which shares the container's free space.
+        usage = None
+        for mount in ("/System/Volumes/Data", "/"):
+            try:
+                st = os.statvfs(mount)
+                usage = {"total": st.f_blocks * st.f_frsize, "used": (st.f_blocks - st.f_bavail) * st.f_frsize}
+                break
+            except OSError:
+                continue
+        return out, usage
+
+    def network(self, dt):
+        out = []
+        for line in run("/usr/sbin/netstat", "-ibn").splitlines()[1:]:
+            f = line.split()
+            if len(f) < 10 or not f[2].startswith("<Link#") or MAC_SKIP_NET.match(f[0]):
+                continue
+            try:
+                rx, tx = int(f[-5]), int(f[-2])
+            except ValueError:
+                continue
+            if rx + tx == 0:
+                continue
+            d_rx, d_tx = self.delta(("net", f[0], "rx"), rx), self.delta(("net", f[0], "tx"), tx)
+            out.append({"name": f[0],
+                        "rx_bps": round(d_rx / dt) if d_rx is not None and dt else None,
+                        "tx_bps": round(d_tx / dt) if d_tx is not None and dt else None})
+        out.sort(key=lambda n: -((n["rx_bps"] or 0) + (n["tx_bps"] or 0)))
+        return out
+
+    def hello(self):
+        gpu = self.read_gpu(None)
+        model = self.sysctl_str("machdep.cpu.brand_string")
+        name = "%s GPU" % gpu["model"] if gpu["model"] else "Apple GPU"
+        product = self.sysctl_str("kern.osproductversion")
+        info = {
+            "vendor": "apple", "name": name, "max_mhz": None, "unified": True,
+            "throttle_kinds": [],
+            "details": [d for d in [
+                ["GPU cores", str(gpu["cores"]) if gpu["cores"] else None],
+                ["Driver", "AGX (Metal)"],
+                ["macOS", product],
+                ["Unified memory", "%.0f GiB" % (self.memsize / 2**30) if self.memsize else None],
+            ] if d[1]],
+        }
+        kinds = ["Efficiency", "Performance"] if len(self.groups) == 2 else []
+        return {
+            "type": "hello", "version": 1, "host": socket.gethostname(),
+            "kernel": "macOS %s" % product if product else os.uname().release,
+            "cpu_model": model, "threads": self.ncpu, "ccds": self.groups,
+            "cpu_group": "Cluster", "cpu_group_names": kinds,
+            "cpu_max_mhz": None, "cpu_min_mhz": None,
+            "gpu_name": name, "gpu_max_mhz": None, "gpu": info, "cores": self.cores,
+            "cpu_driver": None, "cpu_governor": None, "cpu_epp": None,
+            "l3": None, "virtualization": bool(self.sysctl_int("kern.hv_support")),
+            "dpm": {}, "npu": False, "interval": INTERVAL,
+        }
+
+    def sample(self):
+        now = time.monotonic()
+        dt = now - self.prev_time if self.prev_time else None
+        self.prev_time = now
+        gpu = self.read_gpu(dt)
+        stats = gpu["stats"]
+        renderer, tiler = stats.get("Renderer Utilization %"), stats.get("Tiler Utilization %")
+        procs, count = self.processes(dt, gpu)
+        disks, usage = self.disks(dt)
+        boot = self.sysctl_raw("kern.boottime", (C.c_int64 * 2)())
+        return {
+            "type": "sample", "time": time.time(),
+            "uptime": round(time.time() - boot[0]) if boot is not None else None,
+            "cpu": self.cpu(dt),
+            "gpu": {
+                "busy": stats.get("Device Utilization %"),
+                "mhz": None, "temp_c": None, "socket_w": None, "power_w": None, "cap_w": None,
+                "gfx_w": None, "cores_w": None, "media": None, "dram_read_mbs": None, "dram_write_mbs": None,
+                "renderer": renderer, "tiler": tiler,
+                "engines": [e for e in [{"name": "renderer", "busy": renderer}, {"name": "tiler", "busy": tiler}]
+                            if e["busy"] is not None],
+            },
+            "npu": None, "throttling": [],
+            "memory": self.memory(gpu),
+            "disks": disks, "root_fs": usage, "net": self.network(dt),
+            "processes": procs, "process_count": count,
+        }
+
+
 def main():
-    agent = Agent()
+    agent = MacAgent() if sys.platform == "darwin" else Agent()
     emit = lambda obj: sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n") or sys.stdout.flush()
     emit(agent.hello())
     agent.sample()  # primes the counters so the first real sample has rates

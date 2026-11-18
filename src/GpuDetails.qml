@@ -20,7 +20,11 @@ Flickable {
     readonly property bool nvidia: info.vendor === "nvidia"
     readonly property bool tegra: info.vendor === "tegra"
     readonly property bool intel: info.vendor === "intel"
-    readonly property bool amd: !nvidia && !tegra && !intel
+    // Apple silicon: busy, renderer, tiler and Metal's memory and per-app
+    // GPU time come from the I/O Registry; clocks, power and temperatures
+    // are root-only on macOS (powermetrics).
+    readonly property bool apple: info.vendor === "apple"
+    readonly property bool amd: !nvidia && !tegra && !intel && !apple
     // AMD APUs split each process's memory into GTT and VRAM; Intel and
     // discrete cards get one memory column and a GPU % column.
     readonly property bool splitColumns: unified && amd
@@ -99,7 +103,9 @@ Flickable {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
                 spacing: 34
                 Stat { label: qsTr("Busy"); value: F.pct(root.gpu.busy); color: S.gpu }
-                Stat { label: qsTr("Shader clock"); value: F.mhz(root.gpu.mhz) }
+                Stat { visible: !root.apple; label: qsTr("Shader clock"); value: F.mhz(root.gpu.mhz) }
+                Stat { visible: root.apple; label: qsTr("Renderer · tiler"); value: qsTr("%1 · %2").arg(F.pct(root.gpu.renderer)).arg(F.pct(root.gpu.tiler)) }
+                Stat { visible: root.apple; label: qsTr("Clock · power · temperature"); value: qsTr("need root on macOS"); color: S.dim }
                 Stat {
                     visible: root.amd
                     label: qsTr("Edge · graphics · SoC")
@@ -142,13 +148,13 @@ Flickable {
                     }
                 }
                 Stat {
-                    visible: !root.tegra && !root.intel
+                    visible: !root.tegra && !root.intel && !root.apple
                     label: root.unified ? qsTr("Whole chip") : qsTr("Board power")
                     value: root.hasPower ? (root.gpu.cap_w ? qsTr("%1 / %2").arg(F.watts(root.gpu.power_w)).arg(F.watts(root.gpu.cap_w)) : F.watts(root.gpu.power_w))
                                          : qsTr("no sensor")
                 }
                 Stat {
-                    visible: !root.intel
+                    visible: !root.intel && !root.apple
                     label: root.nvidia ? qsTr("Encode · decode") : root.tegra ? qsTr("Video engines awake") : qsTr("Media engine")
                     value: root.nvidia ? qsTr("%1 · %2").arg(F.pct(root.gpu.enc)).arg(F.pct(root.gpu.dec)) : F.pct(root.gpu.media)
                 }
@@ -206,13 +212,13 @@ Flickable {
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
                 title: qsTr("Busy")
-                note: root.nvidia ? qsTr("with decode as the line") : root.tegra ? qsTr("with video engines awake as the line") : root.intel ? qsTr("time awake, with video (your apps) as the line") : qsTr("with media engine as the line")
+                note: root.apple ? qsTr("with renderer as the line") : root.nvidia ? qsTr("with decode as the line") : root.tegra ? qsTr("with video engines awake as the line") : root.intel ? qsTr("time awake, with video (your apps) as the line") : qsTr("with media engine as the line")
                 value: F.pct(root.gpu.busy)
                 valueColor: S.gpu
                 Graph {
                     anchors.fill: parent
                     values: root.host ? root.host.gpuHistory : []
-                    values2: root.nvidia ? (root.hist.dec || []) : (root.hist.media || [])
+                    values2: root.apple ? (root.hist.renderer || []) : root.nvidia ? (root.hist.dec || []) : (root.hist.media || [])
                     color: S.gpu
                     color2: S.vram
                     frameColor: S.frame
@@ -223,13 +229,13 @@ Flickable {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
-                title: qsTr("Shader clock")
-                note: root.hello.gpu_max_mhz ? qsTr("of %1").arg(F.mhz(root.hello.gpu_max_mhz)) : ""
-                value: F.mhz(root.gpu.mhz)
+                title: root.apple ? qsTr("Tiler") : qsTr("Shader clock")
+                note: root.apple ? qsTr("geometry stage, busy %") : root.hello.gpu_max_mhz ? qsTr("of %1").arg(F.mhz(root.hello.gpu_max_mhz)) : ""
+                value: root.apple ? F.pct(root.gpu.tiler) : F.mhz(root.gpu.mhz)
                 Graph {
                     anchors.fill: parent
-                    values: root.hist.gpuClock || []
-                    maximum: root.hello.gpu_max_mhz || 3000
+                    values: root.apple ? (root.hist.tiler || []) : (root.hist.gpuClock || [])
+                    maximum: root.apple ? 100 : (root.hello.gpu_max_mhz || 3000)
                     color: S.gpu
                     frameColor: S.frame
                     offset: root.offset
@@ -240,7 +246,7 @@ Flickable {
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
                 title: qsTr("Power")
-                note: root.intel ? qsTr("needs root") : root.tegra ? qsTr("whole module, with the CPU · GPU · CV rail as the line")
+                note: root.intel || root.apple ? qsTr("needs root") : root.tegra ? qsTr("whole module, with the CPU · GPU · CV rail as the line")
                     : root.unified ? qsTr("whole chip, with graphics as the line") : qsTr("GPU board")
                 value: root.hasPower ? F.watts(root.gpu.power_w) : "—"
                 Graph {
@@ -262,6 +268,7 @@ Flickable {
                     wrapMode: Text.Wrap
                     text: root.gpu.cap_w ? qsTr("This card has no power sensor. Its limit is %1.").arg(F.watts(root.gpu.cap_w))
                                          : root.intel ? qsTr("Intel's power counter (RAPL) is readable only by root.")
+                                         : root.apple ? qsTr("macOS reports power and temperatures only to root (powermetrics).")
                                          : qsTr("This GPU does not report its power.")
                     color: S.dim; font.pixelSize: 13
                 }
@@ -287,8 +294,27 @@ Flickable {
                     offset: root.offset
                 }
             }
+            // On a Mac, the memory Metal has in use, out of the one pool.
             Panel {
-                visible: !root.tegra && !root.intel
+                visible: root.apple
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.preferredHeight: 190
+                title: qsTr("GPU memory")
+                note: qsTr("in use by Metal, of %1 unified").arg(F.bytes(root.mem.total, 0))
+                value: F.bytes(root.gpuMemUsed)
+                valueColor: S.gpu
+                Graph {
+                    anchors.fill: parent
+                    values: root.host ? root.host.gpuMemoryHistory : []
+                    maximum: Math.max(1, (root.mem.total || 0) / 1073741824)
+                    color: S.gpu
+                    frameColor: S.frame
+                    offset: root.offset
+                }
+            }
+            Panel {
+                visible: !root.tegra && !root.intel && !root.apple
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 190
@@ -471,9 +497,9 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 64 + Math.max(1, root.gpuProcs.length) * 26
             title: qsTr("GPU by process")
-            note: root.nvidia ? qsTr("every process on the card") : root.tegra ? qsTr("needs root on a Jetson")
+            note: root.nvidia ? qsTr("every process on the card") : root.apple ? qsTr("every app's GPU time, from Metal") : root.tegra ? qsTr("needs root on a Jetson")
                 : root.amd ? qsTr("your processes, plus every user's ROCm jobs; ~ marks an estimate") : qsTr("your own processes; others need root to read")
-            value: root.tegra || root.intel ? "" : root.unified ? qsTr("%1 GTT · %2 VRAM").arg(F.bytes(root.mem.gtt_used)).arg(F.bytes(root.mem.vram_used))
+            value: root.tegra || root.intel || root.apple ? "" : root.unified ? qsTr("%1 GTT · %2 VRAM").arg(F.bytes(root.mem.gtt_used)).arg(F.bytes(root.mem.vram_used))
                                 : qsTr("%1 of %2 VRAM").arg(F.bytes(root.mem.vram_used)).arg(F.bytes(root.mem.vram_total, 0))
             valueColor: S.gpu
             ColumnLayout {
@@ -500,7 +526,7 @@ Flickable {
                 }
                 PlainText {
                     visible: root.gpuProcs.length === 0
-                    text: root.nvidia ? qsTr("No process is using the GPU.")
+                    text: root.nvidia || root.apple ? qsTr("No process is using the GPU.")
                         : root.tegra ? qsTr("Jetson's GPU driver (nvgpu) shows which processes use the GPU only to root, so auspex can't list them.")
                         : qsTr("No process of yours holds GPU memory.")
                     wrapMode: Text.Wrap
