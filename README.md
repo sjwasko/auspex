@@ -1,172 +1,269 @@
 # auspex
 
-![auspex watching a Ryzen AI Max+ 395](docs/screenshot.png)
+**See what your other machines are really doing.** auspex watches the CPU,
+GPU, NPU, unified memory, power, disks and network of the machines you render
+and run AI jobs on, live and with a year of history, over plain SSH, with
+nothing installed on them.
 
-A desktop monitor for watching another machine's CPU, GPU, NPU, memory, disk
-and network while it renders video or runs AI jobs. It is built for AMD APUs
-like the Ryzen AI Max+ 395 (Strix Halo), where the CPU and GPU share one pool
-of memory and most tools only show the GPU's small reserved slice of it.
+![auspex touring a Ryzen AI Max+ 395 rendering in Blender: overview, GPU, CPU and history](docs/auspex.gif)
 
-## How it works
+It was built for AMD's Halo-class APUs (the Ryzen AI Max+ 395 "Strix Halo"
+and its successors), where the CPU and GPU share one big pool of memory and
+most tools only see the GPU's small reserved slice of it. It watches NVIDIA
+cards, Jetson modules, Intel graphics and Apple silicon Macs too, and runs on
+Linux and macOS.
 
-auspex runs `ssh <host> python3 -u -` and sends its bundled agent
-(`src/agent/auspex-agent.py`) over stdin. The agent reads `/proc` and `/sys`
-once a second and prints one JSON line per sample. Nothing is installed on the
-watched machine, no port is opened, and no root is needed; it only needs
-Python 3.8+ there and key-based SSH from here.
+## Why
 
-What it shows that other monitors miss on these chips:
+- **Agentless.** auspex pipes a small, standard-library Python agent over SSH
+  to `python3` on the host. No daemon, no open port, no package on the watched
+  machine, and no root unless you ask for it.
+- **Unified memory, told straight.** System RAM, GPU memory borrowed through
+  GTT, and the VRAM carve-out in one bar, with how much room is really left
+  for the GPU. On a Mac, the same for Metal.
+- **Why the GPU is slow, not just that it's busy.** Which limit holds the
+  clocks back (sustained, fast or slow power; CPU, GPU or SoC temperature),
+  memory bandwidth as a share of the chip's peak, and every clock domain with
+  the steps the driver can choose.
+- **Who is using it.** GPU busy and memory per process, every user's ROCm
+  jobs, every Metal app's GPU time.
+- **A year of history per GPU,** with drag-to-zoom, energy totals, time
+  throttled, and what was running at any moment, from one SQLite file.
+- **Root when you want it.** Right-click a host to watch it as root for the
+  numbers only root may read: Apple's power and clocks, Intel's RAPL power,
+  every user's GPU use.
+- **Keyboard first,** themed live by Omarchy, translated with it, and
+  scriptable from the command line (`history`, `export --json`, `record`).
 
-- **Unified memory**: system RAM, GPU memory borrowed through GTT, and the
-  VRAM carve-out in one bar, plus how much room is left for the GPU.
-- **GPU memory per process**, from DRM fdinfo (your own processes; other
-  users' need root to read).
-- **Power and throttling** from the SMU's `gpu_metrics` table: whole-chip,
-  core and graphics power, and which limit (sustained, fast, slow power;
-  CPU, GPU or SoC temperature) is holding the clocks back.
-- **CPU by CCD**: every thread's load, grouped by the L3 cache it shares.
-- **NPU and media engine** activity.
+## Supported
 
-Three pages, opened from the sidebar, with `O`/`C`/`G`, or by clicking the
-CPU and GPU cards:
+| Runs the window on | Package |
+|---|---|
+| Omarchy / Arch Linux | `bin/install` (PKGBUILD) |
+| Ubuntu 22.04, 24.04, 26.04 | `.deb` from `bin/deb` |
+| macOS on Apple silicon | `.dmg` from `bin/macos` |
 
-- **Overview**: the whole machine at a glance.
-- **CPU**: a card per physical core, grouped by CCD, with each core's clock,
-  power and C0 residency and a graph for each of its two threads; plus the
-  user/system/I/O-wait split, context switches, interrupts and temperature.
-- **GPU**: busy, shader clock, power and memory-traffic graphs; every clock
-  domain with the steps the driver can pick; seconds spent in each throttle
-  state; per-column NPU activity; and GPU memory per process, GTT and VRAM
-  separately.
+| Watches | Needs on the host |
+|---|---|
+| Linux on x86-64 or Arm, any distro with Python 3.8+ | key-based SSH and `python3` |
+| macOS on Apple silicon | key-based SSH (Remote Login) and `python3` (Xcode command line tools) |
+
+## Install
+
+**Omarchy / Arch:** `bin/install` builds and installs the package, with its
+launcher entry, icon and user service.
+
+**Ubuntu:** `bin/deb` builds a package per release in clean containers
+(needs Docker), then:
+
+```sh
+sudo apt install ./dist/auspex_0.0.2-1~ubuntu24.04_amd64.deb
+```
+
+**macOS:** on a Mac with `brew install qt`, `bin/macos` builds `auspex.app`
+with Qt inside it and `dist/auspex-<version>-macos.dmg`. Drag auspex to
+Applications. The app is signed ad hoc, not notarized, so the first time
+right-click it and choose Open (or run `xattr -dr com.apple.quarantine
+/Applications/auspex.app`). The bundled app runs on the macOS release its Qt
+was built for: Homebrew builds for the Mac it's on.
 
 ## Use
 
 ```sh
-auspex sw-nimo              # watch one host
-auspex sw-nimo box2         # several; switch with Ctrl+1–9 or J/K
-auspex localhost            # this machine
-auspex agent | ssh host python3 -u -    # run the agent by hand
-auspex record               # record history with no window (see History)
-auspex history              # the GPUs with history, and since when
-auspex export sw-nimo --since 7d > nimo.csv   # one GPU's history as CSV
-auspex export sw-nimo --since 24h --json      # totals: busy, energy, throttling, top processes
+auspex sw-nimo                 # watch one host
+auspex sw-nimo box2 localhost  # several; switch with Ctrl+1–9 or J/K
+auspex                         # the hosts in ~/.config/auspex/hosts
 ```
 
-With no arguments auspex reads `~/.config/auspex/hosts` (one host per line, `#`
-comments allowed) and falls back to `localhost`. The **+** under the host list
-(or `Ctrl+N`) adds a host, and the **×** on a hovered host removes it; both
-are saved back to that file. Hosts given on the command line are not saved.
+The **+** under the host list (`Ctrl+N`) adds a host by SSH alias, hostname
+or `user@host`; **×** on a hovered host removes it. Both are saved to
+`~/.config/auspex/hosts`. Right-click a host to reconnect it or watch it as
+root. On macOS the command is `/Applications/auspex.app/Contents/MacOS/auspex`.
 
-On Omarchy, Hyprland keeps `Super`+number for workspaces, so use `Ctrl`.
+Four pages:
+
+- **Overview**: the whole machine: CPU by cluster, GPU, unified memory, NPU,
+  power, disk, network and the top processes.
+- **CPU** (`C`): every logical processor's load and kernel time, cores grouped
+  by CCD or cluster (efficiency and performance cores on a Mac), clocks,
+  per-core power where the chip reports it.
+- **GPU** (`G`): busy, clocks, power, memory traffic or Metal memory, every
+  clock domain, seconds in each throttle state, NPU activity, and the GPU by
+  process.
+- **History** (`H`): any recorded GPU over 1 hour to 365 days.
+
+![The History page: six hours of a Blender render on Strix Halo](docs/history.png)
+
+### Keys
+
+| Key | Action |
+|---|---|
+| `O` `C` `G` `H` | Overview, CPU, GPU or History |
+| `Tab` / `Esc` | Next page / back to the overview |
+| `Ctrl`+`1`–`9`, `J` / `K` | Choose a host |
+| `Ctrl`+`N` | Add a host |
+| Right-click a host | Reconnect, watch as root, or stop |
+| `Space` | Pause the numbers (history keeps recording) |
+| `S` | Change the process sort |
+| `R` | Reconnect now |
+| `[` `]` | History: shorter or longer range |
+| Drag, `Backspace`, `←` `→` | History: zoom in, zoom out, move |
+| `E` | History: save the span as CSV in Downloads |
+| `?` / `Q` | Shortcuts / quit |
+
+On Omarchy, Hyprland keeps `Super`+number for workspaces, so hosts use
+`Ctrl`; on macOS, `Cmd`.
+
+## Watching as root
+
+Some numbers only root may read: on a Mac, GPU and CPU clocks, CPU, GPU,
+Neural Engine and whole-chip power, and thermal pressure (`powermetrics`); on
+Intel, package and graphics power (RAPL); on Linux, every user's GPU use.
+Right-click a host and choose **Watch as root…**:
+
+![Watching a host as root](docs/root.png)
+
+How the password is handled:
+
+- It is checked with one `sudo -v`, which gets exactly one line and then the
+  end of its input, so a wrong password costs one failed attempt, never the
+  three that can lock an account. If sudo refuses, auspex forgets the
+  password, says why, and keeps watching as you.
+- It travels only on stdin, over the host's ssh connection, to
+  `/usr/bin/sudo`. It is never on a command line, in a log, or on disk, and it
+  stays in memory only until you choose **Stop watching as root** or quit.
+  While it's held, auspex turns off its own core dumps.
+- The host's key must already be in `known_hosts`
+  (`StrictHostKeyChecking=yes`), whatever your ssh config says.
+- The script on the host names `sudo`, `python3` and `cat` by absolute path,
+  so your PATH there can't swap them. It does trust your account on that
+  host: anyone who already controls it could capture a sudo password however
+  you type it.
 
 ## History
 
-auspex keeps a year of every GPU it watches in
-`~/.local/share/auspex/history.db` (SQLite): each second for the last day, a
-per-minute average (with peaks) for 30 days, and a 10-minute average for 365
-days; older rows roll off. Each row keeps busy, clock, temperature, power,
-graphics power, GPU memory, memory bandwidth, video engines, CPU, throttling,
-and the process doing the most GPU work at that moment. Each GPU takes about
-30 MB once a year has filled in.
-
-The **History** page (`H`) picks any recorded GPU, on any host, over 1 hour to
-365 days. Drag across a graph to zoom in (finer data takes over as the span
-narrows), `Backspace` or a double-click to zoom out, `←`/`→` to move. Hovering
-shows the time and which process was on the GPU. Above the graphs are the
-span's totals: average and peak busy, power, energy, peak temperature, time
-throttled, and what was running. `E` saves the span as CSV in your Downloads
-folder.
+Every GPU auspex watches is kept for a year in one SQLite file
+(`~/.local/share/auspex/history.db` on Linux, `~/Library/Application
+Support/auspex` on a Mac): each second for the last day, a per-minute average
+with peaks for 30 days, and a 10-minute average for 365 days; older rows roll
+off. Each row has busy, clock, temperature, power, graphics power, GPU memory,
+memory bandwidth, video engines, CPU, throttling, and the process doing the
+most GPU work. A GPU takes about 30 MB once a year has filled in, and the file
+is readable only by you.
 
 History is recorded while auspex runs. To keep recording with the window
-closed, run the bundled user service, which watches the hosts in
-`~/.config/auspex/hosts`:
+closed:
 
 ```sh
-systemctl --user enable --now auspex-record
+systemctl --user enable --now auspex-record      # Linux
+
+cp pkgbuild/macos/app.auspex.record.plist ~/Library/LaunchAgents/   # macOS
+launchctl load ~/Library/LaunchAgents/app.auspex.record.plist
 ```
 
-Only one auspex writes at a time; the window reads the service's history while
-the service runs, and takes over when it stops.
-
-| Key     | Action                       |
-|---------|------------------------------|
-| `O` `C` `G` | Overview, CPU or GPU page |
-| `Tab`   | Next page                    |
-| `Esc`   | Back to the overview         |
-| `Ctrl`+`1`–`9` | Show host 1 to 9 (`Cmd` on macOS; `Super` too where the desktop leaves it free) |
-| `Ctrl`+`N` | Add a host                |
-| `J`/`K` | Next / previous host         |
-| `Space` | Pause or resume the numbers  |
-| `S`     | Change the process sort      |
-| `R`     | Reconnect now                |
-| `?`     | Show or hide shortcuts       |
-| `Q`     | Quit                         |
-
-## Build
+Only one auspex writes at a time; the window reads the service's history and
+takes over when it stops.
 
 ```sh
-bin/build      # build/auspex
-bin/test       # Qt tests, including one run of the real agent
-bin/install    # makepkg -fsi: installs auspex and its launcher entry
-bin/deb        # .deb packages for Ubuntu 22.04, 24.04 and 26.04 in dist/ (needs Docker)
+auspex history                                # GPUs with history, and since when
+auspex export sw-nimo --since 7d > nimo.csv   # one GPU's history as CSV
+auspex export sw-nimo --since 24h --json      # busy, energy, throttling, top processes
 ```
 
-On Ubuntu, install a package from `dist/` with
-`sudo apt install ./auspex_<version>~ubuntu<release>_amd64.deb`; apt pulls in
-the Qt 6 libraries and QML modules. To build there by hand instead:
-`sudo apt install build-essential qmake6 qt6-base-dev qt6-declarative-dev
-libqt6opengl6-dev`, then `bin/build`. The version lives in `pkgbuild/PKGBUILD`.
+## What each GPU shows
 
-`AUSPEX_SCREENSHOT=out.png [AUSPEX_SCREENSHOT_SIZE=944x504] build/auspex host`
-renders the whole window, dialogs included, after a few samples and quits; add
-`AUSPEX_PAGE=cpu` or `gpu` to render a detail page.
+| GPU | As you | Added as root |
+|---|---|---|
+| **AMD** APUs (Strix Halo, Strix Point, Krackan, Phoenix) and Radeon cards | Busy, every clock domain, temperatures, whole-chip, core and graphics power, throttle reasons, memory bandwidth as a share of peak, NPU activity, unified memory, your processes' GPU use by engine, every user's ROCm/HIP jobs | Every user's GPU use by engine |
+| **NVIDIA** (proprietary driver, via NVML) | Busy, clocks, VRAM, power, fan, P-state, PCIe, encode/decode with sessions, FPS and latency, throttle reasons and time held back by each, energy, and every process's GPU use | — |
+| **NVIDIA Jetson** | Busy, clocks, power rails, power mode, video engines, temperatures, throttling, unified memory | — |
+| **Intel** graphics (i915, xe) | Busy as time awake, actual and requested clocks, throttle reasons, your processes' GPU use | Package, core and graphics power (RAPL), every user's GPU use |
+| **Apple silicon** | Busy, renderer and tiler, Metal memory, every app's GPU time, CPU by efficiency and performance cluster, memory as Activity Monitor counts it | GPU and CPU cluster clocks, CPU, GPU, Neural Engine and whole-chip power, thermal pressure |
 
-## GPUs
+![auspex on a MacBook Air, watching itself](docs/macos.png)
 
-| GPU | How auspex reads it | Notes |
-|-----|-------------------|-------|
-| AMD (APUs like Strix Halo, and Radeon cards) | sysfs, plus the SMU's `gpu_metrics` table on APUs; KFD for ROCm jobs | Unified-memory view, memory bandwidth as a share of peak, memory and fabric clocks, per-core power, NPU, throttle reasons, engine use per process (graphics, compute, video), and every user's ROCm/HIP jobs with their memory and queues |
-| NVIDIA (proprietary driver) | NVML (`libnvidia-ml.so.1`) through ctypes | Busy, clocks with maxima, VRAM, encode/decode, encoder sessions with FPS and latency, fan, P-state, PCIe, throttle reasons, time the clock was held back by each cause, energy, and GPU memory, SM and encode/decode use for every process |
-| NVIDIA Jetson (JetPack, nvgpu) | sysfs: GPU load, devfreq clocks, INA3221 power rails, thermal zones, fan, cooling devices | Unified memory, power mode, rail power, video/JPEG/VIC engine wake time, thermal and overcurrent throttling |
-| Intel graphics (i915, xe) | sysfs: RC6 sleep residency, actual and requested clocks, throttle reasons; engine time from your own processes' DRM fdinfo | Busy as time awake, clocks, throttle reasons (12th gen and later), per-process GPU % and memory for your processes; CPU package temperature, since the iGPU has no sensor |
+## How it works
 
-On a machine with an NVIDIA card, auspex watches that card. NVML is slow on
-some calls (throttle reasons take 16–33 ms), so the agent reads them every
-other second and PCIe throughput every fifth; it costs about 4% of one core.
-Cards without a power sensor (the T400, for one) show their limit instead.
-A Jetson's GPU is read before NVML is tried, since NVML on a Jetson reports
-little. Its driver shows per-process GPU use and memory traffic only to root,
-so auspex leaves those out and says so. On Intel, the system-wide engine counters (the i915 perf PMU) and RAPL power
-need root, so auspex shows engine time for your own processes and says power
-needs root.
+```
+ your machine                                   watched host
+┌───────────────────────┐   ssh host python3   ┌──────────────────────────┐
+│ auspex (Qt 6, QML)    │ ───── agent.py ────▶ │ python3 -I (stdlib only) │
+│  • sanitizes input    │                      │  /proc, /sys, NVML,      │
+│  • draws, alerts      │ ◀── JSON lines/s ─── │  ioreg, ps, powermetrics │
+│  • history.db (SQLite)│                      └──────────────────────────┘
+└───────────────────────┘
+```
+
+The window is C++ and Qt Quick, built with qmake into one binary. The agent
+(`src/agent/auspex-agent.py`) is compiled into it and sent on stdin each time
+it connects, so updating auspex updates every host. The agent reads `/proc`
+and `/sys` on Linux; on a Mac, the Mach kernel through `ctypes`, the I/O
+Registry, `ps` and `netstat`. A sample costs it 10–30 ms on Linux and about
+100 ms on a Mac.
 
 ## Security
 
-A watched host is not trusted. Everything its agent sends is cut down before
-use (lines to 1 MiB, strings to 256 characters with control characters
-removed, lists to 1,024 items), and every label shows text as written, so a
-process named `<img src=...>` can't make the window load anything. CSV
-exports keep a leading `=`, `+`, `-` or `@` from running as a spreadsheet
-formula. Host names that ssh would read as options are refused, wherever
-they come from, and ssh keeps its usual host-key checks (`BatchMode` fails on
-an unknown key rather than accepting it). Python runs the agent with `-I`, so
-nothing in the current directory is imported. History is readable only by
-you (`~/.local/share/auspex`, mode 700).
+A watched host is not trusted:
+
+- Everything its agent sends is cut down before use: lines to 1 MiB, strings
+  to 256 characters with control characters removed, lists to 1,024 items,
+  and CPU topology to the host's own thread count.
+- Every label shows text as written, so a process named `<img src=...>`
+  can't make the window fetch anything.
+- CSV exports keep a leading `=`, `+`, `-` or `@` from running as a
+  spreadsheet formula.
+- Host names that ssh would read as options are refused, wherever they come
+  from, and an ssh session never forwards your agent, X11 or ports, whatever
+  your ssh config says.
+- Python runs the agent with `-I`, so nothing in the current directory or
+  your `PYTHON*` variables is imported.
+- History is readable only by you (mode 700 and 600).
+
+This code has been through two security reviews against the OWASP Top
+10:2025. What they found is fixed, except the items listed under Limits:
+signing and notarization, and pinned build inputs.
+
+## Develop
+
+```sh
+bin/build      # build/auspex (build/auspex.app on a Mac)
+bin/test       # Qt tests, including a run of the real agent
+bin/install    # Arch package
+bin/deb        # Ubuntu packages (Docker)
+bin/macos      # macOS app and dmg (Homebrew Qt)
+```
+
+`AUSPEX_TEST_SUDO_FILE=<file with the sudo password> build/tests/auspex_tests
+elevatedLocalAgentRunsAsRoot` tests watching as root for real (add
+`AUSPEX_TEST_SUDO_HOST=<host>` to go over ssh).
+
+`AUSPEX_SCREENSHOT=out.png build/auspex host` renders the window offscreen
+after a few samples and quits. Add `AUSPEX_PAGE=cpu|gpu|history`,
+`AUSPEX_DIALOG=add|elevate`, `AUSPEX_RANGE=0–5`, `AUSPEX_SCREENSHOT_SIZE=WxH`,
+or `AUSPEX_FRAMES=N` with `%1` in the path for an animation's frames. The
+version lives in `pkgbuild/PKGBUILD`.
 
 ## Limits
 
-- Per-process GPU *activity* on AMD comes from `drm-engine-*` lines in
-  fdinfo, which only covers your own processes. ROCm/HIP work runs on
-  user-mode queues the kernel never times, so it reads near zero there. auspex
-  lists every user's ROCm jobs from `/sys/class/kfd` with their memory and
-  queues; with one job on the GPU it shows the device's busy figure as that
-  job's, marked `~`. Kernels that report `cu_occupancy` (newer than 7.0) give
-  a true per-job figure, which auspex uses when it's there.
+- One GPU per host: with an NVIDIA card and Intel graphics, only the card.
+- AMD per-process *activity* comes from your own processes' fdinfo. ROCm jobs
+  run on queues the kernel never times; auspex lists every user's jobs with
+  their memory and queues, and with one job on the GPU shows the device's busy
+  figure as that job's, marked `~`. Kernels with `cu_occupancy` give a true
+  figure, which auspex uses.
 - Memory bandwidth's peak is known for Strix Halo, Strix Point, Krackan and
   Phoenix/Hawk Point; other AMD GPUs show GB/s without a share.
-- One GPU per host: on a machine with an NVIDIA card and Intel graphics,
-  only the NVIDIA card is shown.
-- The NPU reports activity only through `gpu_metrics`; with no table it shows
-  just whether the NPU is awake.
-- The `gpu_metrics` decoding covers format 3 (Strix Point and Strix Halo).
-  Other AMD GPUs still get busy %, clocks, temperature, power and memory.
+- `gpu_metrics` decoding covers format 3 (Strix Point and Strix Halo).
+- Macs report no temperatures without private APIs; as root, thermal pressure
+  stands in.
+- Watching as root uses `sudo`; `doas` isn't supported.
+- Releases aren't signed: the macOS app is signed ad hoc, without Apple's
+  notarization or hardened runtime, the `.deb` and `.dmg` files carry no
+  signature, and `bin/deb` builds from Ubuntu images by tag rather than by
+  digest.
+- Watching as root runs the whole agent as root, not just the readings that
+  need it.
+
+## License
+
+MIT

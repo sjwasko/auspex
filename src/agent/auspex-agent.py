@@ -1469,6 +1469,8 @@ class PowerMetrics:
         import subprocess
         import threading
         self.latest = {}
+        self.when = 0.0
+        self.interval = interval
         try:
             self.proc = subprocess.Popen(
                 ["/usr/bin/powermetrics", "-i", str(max(200, int(interval * 1000))),
@@ -1478,6 +1480,11 @@ class PowerMetrics:
             self.proc = None
             return
         threading.Thread(target=self._read, daemon=True).start()
+
+    def current(self):
+        """The latest reading, or nothing once it's three intervals old (say,
+        powermetrics exited), so stale numbers are never shown as live."""
+        return self.latest if time.monotonic() - self.when < 3 * max(1.0, self.interval) else {}
 
     def _read(self):
         import plistlib
@@ -1492,6 +1499,7 @@ class PowerMetrics:
                 doc, buf = buf[:end].lstrip(b"\0 \r\n"), buf[end:]
                 try:
                     self.latest = plistlib.loads(doc)
+                    self.when = time.monotonic()
                 except Exception:
                     pass
             if len(buf) > 4 << 20:
@@ -1641,7 +1649,12 @@ class MacAgent:
             f = line.split(None, 4)
             if len(f) < 5 or not f[0].isdigit():
                 continue
-            pid = int(f[0])
+            # Other users name their own processes; a line that doesn't
+            # parse is skipped rather than allowed to stop the agent.
+            try:
+                pid, rss = int(f[0]), int(f[1])
+            except ValueError:
+                continue
             runtime, cpu_s = clock_seconds(f[2]), clock_seconds(f[3])
             if cpu_s is None:
                 continue
@@ -1651,7 +1664,7 @@ class MacAgent:
             cpu = round(100.0 * d / dt / self.ncpu, 1) if d is not None and d >= 0 and dt else 0.0
             busy = gpu["busy"].get(pid)
             procs.append({"pid": pid, "name": os.path.basename(f[4].strip()) or f[4].strip(), "cpu": max(0.0, cpu),
-                          "rss": int(f[1]) * 1024, "runtime": round(runtime or 0), "gpu_mem": None,
+                          "rss": rss * 1024, "runtime": round(runtime or 0), "gpu_mem": None,
                           "gpu": busy, "engines": ["Metal"] if pid in gpu["clients"] else []})
         for key in [k for k in self.prev if k[0] == "proc" and k[1] not in live]:
             del self.prev[key]
@@ -1752,7 +1765,7 @@ class MacAgent:
         disks, usage = self.disks(dt)
         boot = self.sysctl_raw("kern.boottime", (C.c_int64 * 2)())
         cpu = self.cpu(dt)
-        pm = self.power.latest if self.power else {}
+        pm = self.power.current() if self.power else {}
         proc, gpm = pm.get("processor") or {}, pm.get("gpu") or {}
         mw = lambda v: round(v / 1000.0, 2) if isinstance(v, (int, float)) else None
         mhz = lambda v: round(v / 1e6) if isinstance(v, (int, float)) and v > 0 else None

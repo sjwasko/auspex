@@ -58,9 +58,21 @@ macdeployqt "$APP" -qmldir="$ROOT/src" -always-overwrite > /dev/null
 # bundle, never a different Qt that Homebrew may have later.
 mkdir -p "$APP/Contents/PlugIns/platforms"
 cp "$(qmake6 -query QT_INSTALL_PLUGINS)/platforms/libqoffscreen.dylib" "$APP/Contents/PlugIns/platforms/"
-for rpath in /opt/homebrew/lib /usr/local/lib; do
-    install_name_tool -delete_rpath "$rpath" "$APP/Contents/MacOS/auspex" 2>/dev/null || true
+find "$APP" -type f \( -name '*.dylib' -o -perm -u+x \) | while read -r binary; do
+    otool -l "$binary" 2>/dev/null | awk '/LC_RPATH/ {getline; getline; print $2}' | grep '^/opt/homebrew\|^/usr/local' |
+        while read -r rpath; do install_name_tool -delete_rpath "$rpath" "$binary" 2>/dev/null || true; done
 done
+# Nothing in the bundle may load code from Homebrew's folders, which the
+# user can write to; stop rather than ship a bundle that does.
+LEAKS="$(find "$APP" -type f \( -name '*.dylib' -o -perm -u+x \) | while read -r f; do
+    otool -L "$f" 2>/dev/null | grep -q '/opt/homebrew\|/usr/local/' && echo "$f"
+    otool -l "$f" 2>/dev/null | grep -A2 LC_RPATH | grep -q '/opt/homebrew\|/usr/local/' && echo "$f"
+done | sort -u)"
+if [ -n "$LEAKS" ]; then
+    echo "These still load from Homebrew:" >&2
+    echo "$LEAKS" >&2
+    exit 1
+fi
 codesign --force --deep --sign - "$APP"
 
 mkdir -p "$ROOT/dist"

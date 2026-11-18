@@ -76,20 +76,18 @@ public:
 
     // The program and arguments that start the agent for a host.
     static QStringList command(const QString &host, QString *program);
-    // The same, run as root: sudo reads the password from the first line
-    // of stdin, then Python runs what follows a marker line (see loader()).
+    // The same, run as root through sudo (see sudoScript()): the password
+    // is the first line of stdin, then a marker line, then the agent.
     static QStringList elevatedCommand(const QString &host, QString *program);
-    // `sudo -v` alone, to check a password costs one failed attempt rather
-    // than the three an agent run would, which can lock an account.
-    static QStringList sudoCheckCommand(const QString &host, QString *program);
+    static QString sudoScript();
     static QString loader();
     static constexpr const char *AgentMarker = "#AUSPEX-AGENT";
 
     bool elevated() const { return !m_secret.isEmpty() && !m_elevating; }
     bool elevating() const { return m_elevating; }
     QString elevationError() const { return m_elevationError; }
-    // Checks the password with sudo on the host and, if it's accepted,
-    // restarts the agent as root. The password is kept in memory for
+    // Restarts the agent as root through sudo; if sudo refuses, it goes back
+    // to watching as the user and elevationError says why. The password is kept in memory for
     // reconnects and never written anywhere.
     Q_INVOKABLE void elevate(const QString &password);
     Q_INVOKABLE void dropElevation();
@@ -120,13 +118,10 @@ private:
     static void push(QList<double> &history, double value);
     static QVariantList toList(const QList<double> &history);
 
-    void startAgent();
-    void startSudoCheck();
     void wipeSecret();
     QByteArray m_secret;
     bool m_elevating = false;
     QString m_elevationError;
-    QProcess m_sudoCheck;
     QString m_name;
     QString m_status = "idle";
     QString m_error;

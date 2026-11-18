@@ -17,7 +17,7 @@ Flickable {
         { label: qsTr("24 h"), seconds: 86400 }, { label: qsTr("7 d"), seconds: 604800 },
         { label: qsTr("30 d"), seconds: 2592000 }, { label: qsTr("365 d"), seconds: 31536000 }
     ]
-    property int rangeIndex: 0
+    property int rangeIndex: startRange >= 0 && startRange < 6 ? startRange : 0
     // Zoom levels as [from, to] in seconds; empty means the live range.
     property var zooms: []
     readonly property bool zoomed: zooms.length > 0

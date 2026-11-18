@@ -94,6 +94,11 @@ private slots:
         QCOMPARE(host.hello().value("threads").toInt(), HostConnection::MaxThreads);
         QCOMPARE(host.hello().value("host").toString(), QString("bo]0;pwnx"));
 
+        // CPU ids beyond the thread count, or repeated, are dropped.
+        host.handleLine(R"({"type":"hello","threads":4,"ccds":[[0,1,1,2,3,4,999]],"cores":[{"id":0,"threads":[0,7]}]})");
+        QCOMPARE(host.hello().value("ccds").toList().first().toList(), QVariantList({0, 1, 2, 3}));
+        QCOMPARE(host.hello().value("cores").toList().first().toMap().value("threads").toList(), QVariantList({0}));
+
         QVariantList threads;
         for (int i = 0; i < 5000; ++i)
             threads << 1.0;
@@ -146,6 +151,16 @@ private slots:
         QCOMPARE(host.sample().value("cpu").toMap().value("util").toInt(), 40);
     }
 
+    void throttleHistoryKeepsOneEntryPerSample()
+    {
+        HostConnection host("test");
+        host.handleLine(R"j({"type":"sample","cpu":{"util":1},"throttling":["Power (sustained)","Thermal (GPU)"]})j");
+        host.handleLine(R"j({"type":"sample","cpu":{"util":1},"throttling":["Power (sustained)"]})j");
+        const QVariantList history = host.throttleHistory();
+        QCOMPARE(history.size(), 2);
+        QCOMPARE(history.first().toList(), QVariantList({"Power (sustained)", "Thermal (GPU)"}));
+    }
+
     void historyIsCappedAndPauseHoldsNumbers()
     {
         HostConnection host("test");
@@ -166,16 +181,23 @@ private slots:
         QVERIFY(!host.elevated());
         QVERIFY(!host.elevationError().isEmpty());
         QString program;
-        const QStringList check = HostConnection::sudoCheckCommand("sw-nimo", &program);
-        QCOMPARE(program, QString("ssh"));
-        QCOMPARE(check.at(check.size() - 3), QString("--"));
-        QVERIFY(check.last().contains("sudo -S -k"));
-        // The password never appears in any argument.
         const QStringList agent = HostConnection::elevatedCommand("sw-nimo", &program);
-        QVERIFY(agent.last().contains("sudo -S"));
-        QVERIFY(!agent.last().contains("$"));
+        QCOMPARE(program, QString("ssh"));
+        QCOMPARE(agent.at(agent.size() - 3), QString("--"));
+        // The host must match known_hosts, and nothing is forwarded to it.
+        QVERIFY(agent.contains("StrictHostKeyChecking=yes"));
+        QVERIFY(agent.contains("ForwardAgent=no"));
+        // One fixed sh script with absolute paths; the password reaches sudo
+        // only through stdin, as one line followed by end of input.
+        const QString remote = agent.last();
+        QVERIFY(remote.startsWith("exec /bin/sh -c '"));
+        QCOMPARE(remote.count('\''), 2);
+        QVERIFY(remote.contains("/usr/bin/sudo -S -k -p \"\" -v"));
+        QVERIFY(remote.contains("/usr/bin/sudo -S -p \"\" /usr/bin/python3 -I -u -c"));
         HostConnection::elevatedCommand("localhost", &program);
-        QCOMPARE(program, QString("sudo"));
+        QCOMPARE(program, QString("/bin/sh"));
+        // The plain agent gets the same forwarding limits.
+        QVERIFY(HostConnection::command("sw-nimo", &program).contains("ClearAllForwardings=yes"));
     }
 
     // With AUSPEX_TEST_SUDO_FILE naming a file whose first line is this
@@ -194,7 +216,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!host.elevating() && !host.elevationError().isEmpty(), 15000);
         QVERIFY(!host.elevated());
         host.elevate(password);
-        QTRY_VERIFY_WITH_TIMEOUT(host.hello().value("root").toBool(), 20000);
+        QTRY_VERIFY2_WITH_TIMEOUT(host.hello().value("root").toBool(),
+                                  qPrintable(host.status() + " | " + host.error() + " | " + host.elevationError()), 20000);
         QVERIFY(host.elevated());
         host.dropElevation();
         QTRY_VERIFY_WITH_TIMEOUT(host.hello().contains("root") && !host.hello().value("root").toBool(), 20000);

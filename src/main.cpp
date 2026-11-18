@@ -18,6 +18,8 @@
 #include <QUrl>
 #include <QtQml>
 
+#include <memory>
+
 #include "backend.h"
 #include "graphitem.h"
 #include "historystore.h"
@@ -199,6 +201,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("startPage", qEnvironmentVariable("AUSPEX_PAGE", "overview"));
     // AUSPEX_DIALOG=add or elevate opens that dialog, for screenshots.
     engine.rootContext()->setContextProperty("startDialog", qEnvironmentVariable("AUSPEX_DIALOG"));
+    // AUSPEX_RANGE=0..5 opens History on 1 h, 6 h, 24 h, 7 d, 30 d or 365 d.
+    engine.rootContext()->setContextProperty("startRange", qEnvironmentVariable("AUSPEX_RANGE", "0").toInt());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -206,15 +210,29 @@ int main(int argc, char *argv[]) {
     backend.startAll();
 
     // Grabs the whole window, dialogs included, once a few samples are in.
+    // With AUSPEX_FRAMES=N and a %1 in the path, it saves N frames a second
+    // apart instead (for animations), numbered from 1.
     const QString screenshot = qEnvironmentVariable("AUSPEX_SCREENSHOT");
     if (!screenshot.isEmpty()) {
-        QTimer::singleShot(14000, &app, [&engine, screenshot] {
+        const int frames = qBound(1, qEnvironmentVariableIntValue("AUSPEX_FRAMES"), 600);
+        const int warmup = qEnvironmentVariable("AUSPEX_WARMUP_MS", "14000").toInt();
+        auto *timer = new QTimer(&app);
+        auto taken = std::make_shared<int>(0);
+        QObject::connect(timer, &QTimer::timeout, &app, [&engine, screenshot, frames, timer, taken] {
+            timer->setInterval(1000);
             auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
-            if (!window || !window->grabWindow().save(screenshot))
-                QTextStream(stderr) << "Couldn't save a screenshot to " << screenshot
+            const QString path = screenshot.contains("%1")
+                                     ? screenshot.arg(++*taken, 3, 10, QChar('0'))
+                                     : (++*taken, screenshot);
+            if (!window || !window->grabWindow().save(path)) {
+                QTextStream(stderr) << "Couldn't save a screenshot to " << path
                                     << " (no renderer can grab the window here)\n";
-            QCoreApplication::quit();
+                QCoreApplication::quit();
+            }
+            if (*taken >= frames)
+                QCoreApplication::quit();
         });
+        timer->start(warmup);
     }
     return app.exec();
 }
