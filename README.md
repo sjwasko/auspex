@@ -58,7 +58,7 @@ launcher entry, icon and user service.
 (needs Docker), then:
 
 ```sh
-sudo apt install ./dist/auspex_0.0.2-1~ubuntu24.04_amd64.deb
+sudo apt install ./dist/auspex_0.2.0-1~ubuntu24.04_amd64.deb
 ```
 
 **macOS:** on a Mac with `brew install qt`, `bin/macos` builds `auspex.app`
@@ -107,7 +107,65 @@ Four pages:
 - **GPU** (`G`): busy, clocks, power, memory traffic or Metal memory, every
   clock domain, seconds in each throttle state, NPU activity, and the GPU by
   process.
-- **History** (`H`): any recorded GPU over 1 hour to 365 days.
+- **History** (`H`): any recorded GPU over 1 hour to 365 days, with the
+  alerts in the span on a lane above the graphs and which limit throttled
+  it, and for how long.
+
+### Alerts
+
+The sidebar lists the host's alerts as they happen: what's going on now on
+top, then what happened since the window opened, newest first, each with
+when it started, how long it lasted and the peaks behind it. An alert is an
+**episode**, not a sample: a limit that comes and goes every second (Strix
+Halo's power caps under load) is one episode with a count of bursts, and it
+ends 10 seconds after the last one. Episodes are kept in the history file for
+a year.
+
+**Expand** (or `F`) opens every alert full-window, this host's or the
+fleet's, by kind, with search. Pick one and **Diagnose with AI**:
+
+- **What was measured** appears at once, from the episode and its history
+  (5 minutes either side): length, bursts, time per throttle reason, peak
+  temperatures and power, the process behind it.
+- **The AI's reading** follows: a verdict with risk and confidence, the
+  evidence, why it happened, what to do (now, soon, later) with the command
+  and its trade-off, and how to tell it worked.
+- **Save as HTML…** writes the report as one self-contained page with its
+  charts; **Copy as Markdown** puts it on the clipboard. Reports are kept with
+  the episode, so they're there next time.
+
+Commands in a report are suggestions: they are shown and copied, never run.
+
+### Diagnose with AI
+
+Set the engine in `~/.config/auspex/ai.conf`; without it the button stays
+off.
+
+```ini
+[ai]
+; claude: Claude Code (claude -p), with every tool, MCP server and slash
+; command turned off, so it can only answer.
+engine=claude
+timeout=180
+
+; openai: any OpenAI-compatible server (llama-swap, Ollama's /v1, LM Studio).
+;engine=openai
+;url=https://sw-nimo.tail9803a5.ts.net:9443/v1
+;model=flash-next:fast
+;key_file=~/.config/auspex/ai.key   ; bearer key, read when asked, never logged
+```
+
+What is sent: the episode, the host's CPU and GPU model, its numbers now and
+over the episode, and the top processes by name and script name (never their
+command lines). With `engine=claude` that goes to Anthropic; with a server of
+your own it stays on your network. Everything the hosts or the model send is
+treated as text: it is never run, and it is escaped in the HTML.
+
+### Light and dark
+
+The sun/moon button in the header (or `T`) switches between the system
+setting, light and dark; the choice is kept. On Omarchy, "system" follows the
+Omarchy theme. Corners follow Hyprland's rounding, or 8 px when it's 0.
 
 ![The History page: six hours of a Blender render on Strix Halo](docs/history.png)
 
@@ -116,7 +174,9 @@ Four pages:
 | Key | Action |
 |---|---|
 | `O` `C` `G` `H` | Overview, CPU, GPU or History |
-| `Tab` / `Esc` | Next page / back to the overview |
+| `Tab` / `Esc` | Next page / back to the overview (or close Alerts) |
+| `F` | Alerts, full window; `↑` `↓` pick, `Enter` diagnoses |
+| `T` | Theme: system, light, dark |
 | `Ctrl`+`1`–`9`, `J` / `K` | Choose a host |
 | `Ctrl`+`N` | Add a host |
 | Right-click a host | Reconnect, watch as root, or stop |
@@ -165,8 +225,11 @@ Support/auspex` on a Mac): each second for the last day, a per-minute average
 with peaks for 30 days, and a 10-minute average for 365 days; older rows roll
 off. Each row has busy, clock, temperature, power, graphics power, GPU memory,
 memory bandwidth, video engines, CPU, throttling, and the process doing the
-most GPU work. A GPU takes about 30 MB once a year has filled in, and the file
-is readable only by you.
+most GPU work, and from 0.2 the CPU temperature, which throttle reasons were
+active (with seconds per reason in the rollups), alert episodes and saved
+diagnoses. A GPU takes about 30 MB once a year has filled in, and the file
+is readable only by you. 0.2 adds its columns to an older file in place the
+first time it opens it; 0.0.2 can still record into the upgraded file.
 
 History is recorded while auspex runs. To keep recording with the window
 closed:
@@ -257,7 +320,8 @@ elevatedLocalAgentRunsAsRoot` tests watching as root for real (add
 
 `AUSPEX_SCREENSHOT=out.png build/auspex host` renders the window offscreen
 after a few samples and quits. Add `AUSPEX_PAGE=cpu|gpu|history`,
-`AUSPEX_DIALOG=add|elevate`, `AUSPEX_RANGE=0–5`, `AUSPEX_SCREENSHOT_SIZE=WxH`,
+`AUSPEX_DIALOG=add|elevate|alerts|alerts-diagnose`, `AUSPEX_THEME=light|dark`,
+`AUSPEX_AI_CONF=<file>`, `AUSPEX_RANGE=0–5`, `AUSPEX_SCREENSHOT_SIZE=WxH`,
 or `AUSPEX_FRAMES=N` with `%1` in the path for an animation's frames. The
 version lives in `pkgbuild/PKGBUILD`.
 

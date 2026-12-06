@@ -51,6 +51,8 @@ HostConnection::HostConnection(const QString &name, QObject *parent)
 
 HostConnection::~HostConnection() {
     wipeSecret();
+    // Whatever was still going ends now, and reaches the history file.
+    closeEpisodes(false);
     stop();
 }
 

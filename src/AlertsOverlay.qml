@@ -17,6 +17,7 @@ Rectangle {
     property string query: ""
     property var selected: null
     property var stored: []          // episodes from the history file
+    property bool autoDiagnose: false // AUSPEX_DIALOG=alerts-diagnose, for screenshots
     readonly property var report: diagnoser.report
     readonly property bool hasReport: report && report.status !== undefined && report.status !== ""
                                       && report.episode !== undefined && selected !== null && report.key === selected.key
@@ -36,6 +37,7 @@ Rectangle {
     function select(e) {
         selected = e
         if (!diagnoser.busy) diagnoser.loadCached(history.report(e.key) || "")
+        if (autoDiagnose && diagnoser.available) { autoDiagnose = false; autoTimer.start() }
     }
     function matches(e) {
         if (!fleet && backend.current && e.host !== backend.current.name) return false
@@ -54,7 +56,7 @@ Rectangle {
         var from = e.start / 1000 - 300, to = Math.min(Date.now(), (e.active || !e.end ? Date.now() : e.end) + 300000) / 1000
         var gpu = history.gpuFor(e.host), q = gpu >= 0 ? history.query(gpu, from, to, 120) : ({})
         var host = { name: e.host }
-        ;["cpu_model", "gpu_name", "gpu", "threads", "cores", "kernel", "cpu_governor", "cpu_epp", "throttle_kinds", "unified", "npu"]
+        ;["cpu_model", "gpu_name", "gpu", "threads", "kernel", "cpu_governor", "cpu_epp", "throttle_kinds", "unified", "npu"]
             .forEach(function (k) { if (hello[k] !== undefined && hello[k] !== null) host[k] = hello[k] })
         var procs = (s.processes || []).slice(0, 12).map(function (p) {
             return { pid: p.pid, name: p.name, cmd: p.cmd, gpu: p.gpu, gpu_mem: p.gpu_mem, cpu: p.cpu, mem: p.mem }
@@ -73,6 +75,8 @@ Rectangle {
         function onReportReady(key, json) { history.saveReport(key, json) }
     }
     Timer { interval: 1000; running: root.visible; repeat: true; onTriggered: root.now = Date.now() }
+    // Screenshots: give the host and the history a few samples first.
+    Timer { id: autoTimer; interval: 15000; onTriggered: if (root.selected) diagnoser.diagnose(root.context(root.selected)) }
 
     FileDialog {
         id: saveDialog
@@ -129,7 +133,9 @@ Rectangle {
 
             // ------------------------------------------------- the list
             ColumnLayout {
+                Layout.fillWidth: false
                 Layout.preferredWidth: 340
+                Layout.maximumWidth: 340
                 Layout.fillHeight: true
                 Layout.margins: 14
                 spacing: 10
@@ -164,6 +170,8 @@ Rectangle {
                         selected: root.selected !== null && root.selected.key === modelData.key
                         onClicked: root.select(modelData)
                     }
+                    // Opened before anything happened: show the first alert once there is one.
+                    onCountChanged: if (root.visible && root.selected === null && count > 0) root.select(model[0])
                     Keys.onUpPressed: if (currentIndex > 0) { currentIndex--; root.select(model[currentIndex]) }
                     Keys.onDownPressed: if (currentIndex < count - 1) { currentIndex++; root.select(model[currentIndex]) }
                     Keys.onReturnPressed: if (root.selected && diagnoser.available && !diagnoser.busy) diagnoser.diagnose(root.context(root.selected))

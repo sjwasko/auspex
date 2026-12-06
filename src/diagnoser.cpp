@@ -391,6 +391,7 @@ QString Diagnoser::systemPrompt(const QVariantMap &context) {
         "}\n\n"
         "Rules:\n"
         "- 3-6 evidence items, 1-3 root_causes, 3-5 actions ordered immediate -> long_term, 2-4 verify steps. Plain text in every field.\n"
+        "- Write sizes in GiB or MiB and times as durations, never raw byte counts or epoch numbers.\n"
         "- Every number you state must appear in CONTEXT_JSON (computed_facts, episode, summary, live, window). If something "
         "is not measured, say it is unknown. Never invent readings, process names or settings.\n"
         "- Start with read-only commands that inspect. A command that changes the system (sudo writes, power limits, "

@@ -47,13 +47,21 @@ function tone(e, theme) {
     return e.category === "power" ? theme.warn : theme.cpu
 }
 
-// Episodes from this session's hosts and from the history file, one per key,
-// active first, then newest.
+// Episodes from this session's hosts and from the history file, active
+// first, then newest. The recorder service and the window each see the same
+// episode with their own start time, so a stored one that overlaps a live one
+// of the same host, kind and reason is the same episode.
 function merge(live, stored) {
-    var seen = {}, out = []
-    function add(e) { if (e && !seen[e.key]) { seen[e.key] = true; out.push(e) } }
-    ;(live || []).forEach(add)
-    ;(stored || []).forEach(add)
+    var out = (live || []).slice()
+    function end(e) { return e.active || !e.end ? Infinity : e.end }
+    ;(stored || []).forEach(function (e) {
+        for (var i = 0; i < out.length; i++) {
+            var x = out[i]
+            if (x.key === e.key || (x.host === e.host && x.kind === e.kind && x.reason === e.reason
+                                    && x.start <= end(e) + 15000 && e.start <= end(x) + 15000)) return
+        }
+        out.push(e)
+    })
     out.sort(function (a, b) { return (b.active - a.active) || (b.start - a.start) })
     return out
 }

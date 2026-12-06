@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "Style.js" as S
 import "Format.js" as F
+import "Episode.js" as E
 
 // Up to a year of one GPU's history. Pick a GPU and a range; drag across any
 // graph to zoom into that span (finer tables take over as it narrows), and
@@ -25,6 +26,8 @@ Flickable {
     property real to: 0
     property var result: ({})
     property var summary: ({})
+    property var episodes: []                // alert episodes in the span, for the lane
+    signal episodeClicked(var episode)
     property int hoverIndex: -1
     property string notice
 
@@ -56,6 +59,15 @@ Flickable {
         }
         result = history.query(gpuId, from, to, Math.max(60, Math.min(900, Math.round(width / 2))))
         summary = history.summary(gpuId, from, to)
+        var name = gpuInfo ? gpuInfo.host : ""
+        var live = backend.episodes.filter(function (e) {
+            return e.host === name && e.start / 1000 < to && (e.active || e.end / 1000 > from)
+        })
+        episodes = name ? E.merge(live, history.episodes(name, from, to)) : []
+    }
+    // "Thermal (CPU) 6m 31s · Power (fast) 6m 09s", the top three.
+    function reasonsText(list) {
+        return (list || []).slice(0, 3).map(function (r) { return r.reason + " " + F.duration(r.seconds) }).join("  ·  ")
     }
     function zoomTo(a, b) {
         if (b <= a) return
@@ -222,8 +234,57 @@ Flickable {
                     value: F.missing(root.summary.throttled_s) ? "—" : F.duration(root.summary.throttled_s)
                     color: root.summary.throttled_s > 0 ? theme.warn : theme.text
                 }
+                Stat {
+                    visible: (root.summary.throttled_by_reason || []).length > 0
+                    label: qsTr("Why it throttled")
+                    value: root.reasonsText(root.summary.throttled_by_reason)
+                    color: root.summary.thermal_seconds > 0 ? theme.bad : theme.warn
+                }
                 Stat { label: qsTr("Average bandwidth"); value: F.pct(root.summary.bandwidth_avg) }
                 Stat { label: qsTr("Peak GPU memory"); value: F.missing(root.summary.mem_max) ? "—" : qsTr("%1 GiB").arg(F.num(root.summary.mem_max, 1)) }
+            }
+        }
+
+        // Alert episodes along the span: where they start and how long they
+        // last, coloured by severity. Click one to open it in Alerts.
+        Rectangle {
+            visible: root.gpuId >= 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: 58
+            color: theme.panel
+            border.color: theme.border
+            radius: theme.radius
+            PlainText {
+                x: 14; y: 9
+                text: root.episodes.length ? qsTr("Alerts  ·  %1").arg(root.episodes.length) : qsTr("Alerts  ·  none in this span")
+                color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold
+            }
+            Item {
+                id: lane
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14; bottomMargin: 10 }
+                height: 18
+                Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: theme.border }
+                Repeater {
+                    model: root.episodes
+                    Rectangle {
+                        required property var modelData
+                        readonly property real span: Math.max(1, root.to - root.from)
+                        readonly property real a: Math.max(root.from, modelData.start / 1000)
+                        readonly property real b: Math.min(root.to, modelData.active || !modelData.end ? root.to : modelData.end / 1000)
+                        x: (a - root.from) / span * lane.width
+                        width: Math.max(4, (b - a) / span * lane.width)
+                        height: modelData.severity === "critical" ? 18 : modelData.severity === "warn" ? 14 : 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        radius: 2
+                        color: E.tone(modelData, theme)
+                        opacity: laneHover.hovered ? 1 : 0.75
+                        HoverHandler { id: laneHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: root.episodeClicked(modelData) }
+                        ToolTip.visible: laneHover.hovered
+                        ToolTip.delay: 200
+                        ToolTip.text: E.title(modelData) + "\n" + F.when(modelData.start) + " · " + E.span(modelData, Date.now())
+                    }
+                }
             }
         }
 

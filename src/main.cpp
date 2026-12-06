@@ -21,6 +21,7 @@
 #include <memory>
 
 #include "backend.h"
+#include "diagnoser.h"
 #include "graphitem.h"
 #include "historystore.h"
 #include "hostconnection.h"
@@ -147,8 +148,9 @@ int main(int argc, char *argv[]) {
         moveFromHalo();
         const QString hostsFile = QDir::homePath() + "/.config/auspex/hosts";
         const QStringList rest = raw.mid(2);
-        Backend backend(Backend::loadHosts(rest, hostsFile));
+        // The store outlives the hosts, so episodes still open at exit are saved.
         HistoryStore store(historyDir());
+        Backend backend(Backend::loadHosts(rest, hostsFile));
         if (!store.isOpen()) {
             QTextStream(stderr) << store.error() << "\n";
             return 1;
@@ -186,9 +188,11 @@ int main(int argc, char *argv[]) {
     // came from the hosts file saves additions back to it.
     const QString hostsFile = QDir::homePath() + "/.config/auspex/hosts";
     const bool fromFile = Backend::hostArguments(raw.mid(1)).isEmpty();
-    Backend backend(Backend::loadHosts(raw.mid(1), hostsFile), fromFile ? hostsFile : QString());
     // AUSPEX_HISTORY_DIR points screenshots and tests at a scratch history.
+    // Made before the hosts and gone after them, so open episodes are saved.
     HistoryStore history(qEnvironmentVariable("AUSPEX_HISTORY_DIR", historyDir()));
+    Backend backend(Backend::loadHosts(raw.mid(1), hostsFile), fromFile ? hostsFile : QString());
+    Diagnoser diagnoser;
     backend.setHistory(&history);
 
     QQmlApplicationEngine engine;
@@ -197,6 +201,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("history", &history);
+    engine.rootContext()->setContextProperty("diagnoser", &diagnoser);
     // AUSPEX_SCREENSHOT=file.png renders the window after a few samples and
     // quits; used for the README and for checking layout offscreen.
     engine.rootContext()->setContextProperty("screenshotPath", qEnvironmentVariable("AUSPEX_SCREENSHOT"));

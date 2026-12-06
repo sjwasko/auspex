@@ -26,7 +26,7 @@ ApplicationWindow {
     readonly property bool hasData: host && host.sample && host.sample.cpu !== undefined
     property bool helpVisible: false
     // Single keys belong to a text box while one has focus (the process filter).
-    readonly property bool shortcutsFree: !addDialog.visible && !elevateDialog.visible && !(win.activeFocusItem instanceof TextInput)
+    readonly property bool shortcutsFree: !addDialog.visible && !elevateDialog.visible && !alertsOverlay.visible && !(win.activeFocusItem instanceof TextInput)
     property string page: startPage
     readonly property var pages: [
         { id: "overview", label: qsTr("Overview"), key: "O" },
@@ -44,6 +44,10 @@ ApplicationWindow {
         if (size.length === 2) { win.minimumWidth = 0; win.minimumHeight = 0; win.width = +size[0]; win.height = +size[1] }
         if (startDialog === "add") addDialog.openFresh()
         else if (startDialog === "elevate" && backend.current) elevateDialog.openFor(backend.current)
+        else if (startDialog === "alerts" || startDialog === "alerts-diagnose") {
+            alertsOverlay.autoDiagnose = startDialog === "alerts-diagnose"
+            Qt.callLater(function () { alertsOverlay.open(null) })
+        }
     }
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: win.helpVisible = !win.helpVisible }
@@ -51,9 +55,15 @@ ApplicationWindow {
         sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible
         onActivated: {
             if (win.activeFocusItem instanceof TextInput) win.activeFocusItem.focus = false
+            else if (alertsOverlay.visible) alertsOverlay.close()
             else if (win.helpVisible) win.helpVisible = false
             else win.page = "overview"
         }
+    }
+    Shortcut {
+        sequence: "F"; context: Qt.ApplicationShortcut
+        enabled: !addDialog.visible && !elevateDialog.visible && !(win.activeFocusItem instanceof TextInput)
+        onActivated: alertsOverlay.visible ? alertsOverlay.close() : alertsOverlay.open(null)
     }
     Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: theme.cycleMode() }
     Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: win.page = "overview" }
@@ -293,41 +303,54 @@ ApplicationWindow {
                         onClicked: addDialog.openFresh()
                     }
 
-                    // Alerts are things worth looking up from a render for.
-                    PlainText {
-                        text: qsTr("Alerts")
-                        color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold
+                    // Alerts are things worth looking up from a render for:
+                    // what's happening now pinned on top, then what happened
+                    // this session, newest first. F opens them all.
+                    RowLayout {
+                        Layout.fillWidth: true
                         Layout.topMargin: 18
-                        visible: alerts.count > 0
-                    }
-                    Repeater {
-                        id: alerts
-                        model: {
-                            var list = []
-                            if (!win.hasData) return list
-                            var t = win.sample.throttling || []
-                            for (var i = 0; i < t.length; i++) list.push(qsTr("Throttling: %1").arg(t[i]))
-                            var c = win.sample.cpu || {}, g = win.sample.gpu || {}, m = win.sample.memory || {}
-                            // Heat warnings that don't slow anything down, like a Jetson's hot-surface alert.
-                            var w = g.warnings || []
-                            for (var k = 0; k < w.length; k++) list.push(qsTranslate("Warning", w[k]))
-                            if (c.temp_c >= 95) list.push(qsTr("CPU at %1").arg(F.temp(c.temp_c)))
-                            if (g.temp_c >= 95) list.push(qsTr("GPU at %1").arg(F.temp(g.temp_c)))
-                            if (m.gtt_total && m.gtt_used / m.gtt_total > 0.9) list.push(qsTr("GPU memory over 90%"))
-                            if (m.total && m.available / m.total < 0.05) list.push(qsTr("Memory almost full"))
-                            if (m.swap_used > 1073741824) list.push(qsTr("Swapping %1").arg(F.bytes(m.swap_used)))
-                            return list
+                        spacing: 6
+                        PlainText { text: qsTr("Alerts"); color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold }
+                        Chip {
+                            visible: sideAlerts.active > 0
+                            implicitHeight: 18; fontSize: 10; strong: true
+                            tone: theme.warn
+                            text: sideAlerts.active
                         }
-                        delegate: RowLayout {
+                        Item { Layout.fillWidth: true }
+                        Chip {
+                            implicitHeight: 22; fontSize: 11
+                            clickable: true
+                            text: qsTr("Expand")
+                            tip: qsTr("Every alert, and Diagnose with AI (F)")
+                            onClicked: alertsOverlay.open(null)
+                        }
+                    }
+                    ListView {
+                        id: sideAlerts
+                        readonly property int active: model.filter(function (e) { return e.active }).length
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 48
+                        clip: true
+                        spacing: 6
+                        model: win.host ? backend.episodes.filter(function (e) { return e.host === win.host.name }) : []
+                        delegate: AlertCard {
                             required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 8
-                            PlainText { text: "⚠"; color: theme.warn; font.pixelSize: 12 }
-                            PlainText { text: modelData; color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            width: ListView.view.width
+                            compact: true
+                            episode: modelData
+                            now: win.now
+                            onClicked: alertsOverlay.open(modelData)
+                        }
+                        PlainText {
+                            visible: sideAlerts.count === 0
+                            anchors { left: parent.left; top: parent.top; topMargin: 4 }
+                            text: qsTr("All quiet")
+                            color: theme.faint; font.pixelSize: 12
                         }
                     }
 
-                    Item { Layout.fillHeight: true }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -352,8 +375,8 @@ ApplicationWindow {
                 RowLayout {
                     id: header
                     readonly property var health: win.health(win.host)
-                    readonly property var cpuTemp: win.hasData ? win.sample.cpu.temp_c : null
-                    readonly property var gpuTemp: win.hasData && win.sample.gpu ? win.sample.gpu.temp_c : null
+                    readonly property var cpuTemp: win.hasData ? (win.sample.cpu || {}).temp_c : null
+                    readonly property var gpuTemp: win.hasData ? (win.sample.gpu || {}).temp_c : null
                     readonly property var watts: win.hostWatts(win.host)
                     Layout.fillWidth: true
                     Layout.preferredHeight: 68
@@ -503,6 +526,7 @@ ApplicationWindow {
                 // History is on disk, so it shows whether or not the host is up.
                 HistoryView {
                     id: historyView
+                    onEpisodeClicked: function (e) { alertsOverlay.open(e) }
                     visible: win.page === "history"
                     host: win.host
                     Layout.fillWidth: true
@@ -568,6 +592,12 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+
+        // Every alert, full window, with Diagnose with AI.
+        AlertsOverlay {
+            id: alertsOverlay
+            anchors.fill: parent
         }
 
         // ---------------------------------------------------- add host
@@ -785,7 +815,8 @@ ApplicationWindow {
                             ["←  →", qsTr("History: move the zoomed span")],
                             ["E", qsTr("History: export the span as CSV")],
                             ["Tab", qsTr("Next page")],
-                            ["Esc", qsTr("Back to the overview, or leave the filter box")],
+                            ["F", qsTr("Alerts and Diagnose with AI")],
+                            ["Esc", qsTr("Close alerts, back to the overview, or leave the filter box")],
                             ["Ctrl 1–9", qsTr("Show host 1 to 9")],
                             ["Ctrl N", qsTr("Add a host")],
                             ["J / K", qsTr("Next / previous host")],

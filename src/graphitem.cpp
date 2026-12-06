@@ -80,10 +80,16 @@ void GraphItem::paint(QPainter *painter) {
     if (m_values.size() >= 2) {
         double firstX;
         const QPainterPath line = linePath(m_values, w, h, m_maximum, &firstX);
-        QPainterPath fill = line;
-        fill.lineTo(w, h);
-        fill.lineTo(firstX, h);
-        fill.closeSubpath();
+        // Each unbroken stretch of the line is filled down to the bottom on
+        // its own, so a gap doesn't close the last stretch back to the first.
+        QPainterPath fill;
+        for (QPolygonF stretch : line.toSubpathPolygons()) {
+            if (stretch.size() < 2)
+                continue;
+            stretch << QPointF(stretch.last().x(), h) << QPointF(stretch.first().x(), h);
+            fill.addPolygon(stretch);
+            fill.closeSubpath();
+        }
         QLinearGradient gradient(0, 0, 0, h);
         QColor top = m_color, bottom = m_color;
         top.setAlphaF(0.35);
