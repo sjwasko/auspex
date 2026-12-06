@@ -42,37 +42,41 @@ Panel {
         return best
     }
     readonly property var segments: !split ? [
-        { label: qsTr("Used"), bytes: usedRam, color: S.cpu, detail: F.bytes(usedRam) },
-        { label: qsTr("Cache"), bytes: cache, color: S.cache, detail: F.bytes(cache) },
-        { label: qsTr("Free"), bytes: free, color: S.track, detail: F.bytes(free) }
+        { label: qsTr("Used"), bytes: usedRam, color: theme.cpu, detail: F.bytes(usedRam) },
+        { label: qsTr("Cache"), bytes: cache, color: theme.cache, detail: F.bytes(cache) },
+        { label: qsTr("Free"), bytes: free, color: theme.track, detail: F.bytes(free) }
     ] : [
-        { label: qsTr("System"), bytes: system, color: S.cpu, detail: F.bytes(system) },
-        { label: qsTr("GPU (GTT)"), bytes: gtt, color: S.gpu, detail: qsTr("%1 of %2").arg(F.bytes(gtt)).arg(F.bytes(mem.gtt_total)) },
-        { label: qsTr("VRAM carve-out"), bytes: vramUsed, color: S.vram, detail: qsTr("%1 of %2").arg(F.bytes(vramUsed)).arg(F.bytes(vramTotal)) },
-        { label: qsTr("Reserved, idle"), bytes: Math.max(0, vramTotal - vramUsed), color: Qt.darker(S.vram, 2.6), detail: "" },
-        { label: qsTr("Cache"), bytes: cache, color: S.cache, detail: F.bytes(cache) },
-        { label: qsTr("Free"), bytes: free, color: S.track, detail: F.bytes(free) }
+        { label: qsTr("System"), bytes: system, color: theme.cpu, detail: F.bytes(system) },
+        { label: qsTr("GPU (GTT)"), bytes: gtt, color: theme.gpu, detail: qsTr("%1 of %2").arg(F.bytes(gtt)).arg(F.bytes(mem.gtt_total)) },
+        { label: qsTr("VRAM carve-out"), bytes: vramUsed, color: theme.vram, detail: qsTr("%1 of %2").arg(F.bytes(vramUsed)).arg(F.bytes(vramTotal)) },
+        { label: qsTr("Reserved, idle"), bytes: Math.max(0, vramTotal - vramUsed), color: theme.dark ? Qt.darker(theme.vram, 2.6) : S.tint(theme.vram, 0.3), detail: "" },
+        { label: qsTr("Cache"), bytes: cache, color: theme.cache, detail: F.bytes(cache) },
+        { label: qsTr("Free"), bytes: free, color: theme.track, detail: F.bytes(free) }
     ]
 
     title: unified ? qsTr("Unified memory") : qsTr("Memory")
     note: total ? (unified && !split ? qsTr("%1 shared by CPU and GPU").arg(F.bytes(total))
                  : unified ? qsTr("%1 total").arg(F.bytes(total))
                            : qsTr("%1 RAM · %2 VRAM on the GPU").arg(F.bytes(total)).arg(F.bytes(vramTotal, 0))) : ""
-    value: total ? qsTr("%1 / %2 GiB").arg(F.gib(usedRam + (unified ? vramUsed : 0))).arg(F.gib(total)) : "—"
-    valueColor: S.text
+    value: total ? qsTr("%1 / %2 GiB · %3").arg(F.gib(usedRam + (unified ? vramUsed : 0))).arg(F.gib(total))
+                     .arg(F.pct(100 * (usedRam + (unified ? vramUsed : 0)) / total)) : "—"
+    valueColor: theme.text
+    // As tall as its content (the legend wraps on a narrow window), plus the title.
+    implicitHeight: content.implicitHeight + 53
 
     ColumnLayout {
+        id: content
         anchors.fill: parent
         spacing: 10
 
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            PlainText { visible: !root.unified; text: qsTr("RAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
+            PlainText { visible: !root.unified; text: qsTr("RAM"); color: theme.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: root.unified ? 22 : 14
-            color: S.track
+            color: theme.track
             radius: Math.min(4, theme.radius)
             clip: true
             Row {
@@ -95,23 +99,23 @@ Panel {
             visible: !root.unified && root.vramTotal > 0
             Layout.fillWidth: true
             spacing: 10
-            PlainText { text: qsTr("VRAM"); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
+            PlainText { text: qsTr("VRAM"); color: theme.dim; font.pixelSize: 11; Layout.preferredWidth: 38 }
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 14
-                color: S.track
+                color: theme.track
                 radius: Math.min(4, theme.radius)
                 clip: true
                 Rectangle {
                     width: root.vramTotal > 0 ? parent.width * root.vramUsed / root.vramTotal : 0
                     height: parent.height
-                    color: S.vram
+                    color: theme.vram
                     Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                 }
             }
             PlainText {
                 text: qsTr("%1 of %2").arg(F.bytes(root.vramUsed)).arg(F.bytes(root.vramTotal, 0))
-                color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold
+                color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold
             }
         }
 
@@ -125,8 +129,8 @@ Panel {
                     visible: modelData.detail !== ""
                     spacing: 6
                     Rectangle { width: 10; height: 10; radius: Math.min(2, theme.radius); color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
-                    PlainText { text: modelData.label; color: S.dim; font.pixelSize: 12 }
-                    PlainText { text: modelData.detail; color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    PlainText { text: modelData.label; color: theme.dim; font.pixelSize: 12 }
+                    PlainText { text: modelData.detail; color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold }
                 }
             }
         }
@@ -134,30 +138,31 @@ Panel {
         RowLayout {
             Layout.fillWidth: true
             spacing: 28
-            Stat { label: root.unified && !root.split ? qsTr("Available") : root.unified ? qsTr("Room left for GPU") : qsTr("Free VRAM"); value: F.bytes(root.gpuHeadroom); color: S.good }
+            Stat { label: root.unified && !root.split ? qsTr("Available") : root.unified ? qsTr("Room left for GPU") : qsTr("Free VRAM"); value: F.bytes(root.gpuHeadroom); color: theme.good }
             Stat {
                 visible: !root.unified || root.split
                 label: qsTr("Largest GPU user")
-                value: root.biggest ? qsTr("%1 · %2").arg(root.biggest.name).arg(F.bytes(root.biggest.gpu_mem)) : "—"
+                value: root.biggest ? qsTr("%1 · %2").arg(root.biggest.cmd || root.biggest.name).arg(F.bytes(root.biggest.gpu_mem)) : "—"
             }
             Stat {
                 visible: root.unified && !root.split
                 label: qsTr("Largest process")
-                value: root.biggestRss ? qsTr("%1 · %2").arg(root.biggestRss.name).arg(F.bytes(root.biggestRss.rss)) : "—"
+                value: root.biggestRss ? qsTr("%1 · %2").arg(root.biggestRss.cmd || root.biggestRss.name).arg(F.bytes(root.biggestRss.rss)) : "—"
             }
-            Stat { label: qsTr("Swap"); value: root.mem.swap_total ? qsTr("%1 of %2").arg(F.bytes(root.mem.swap_used)).arg(F.bytes(root.mem.swap_total)) : qsTr("None") }
+            Stat { label: qsTr("Swap"); value: root.mem.swap_total ? qsTr("%1 of %2").arg(F.bytes(root.mem.swap_used)).arg(F.bytes(root.mem.swap_total)) : qsTr("None"); color: (root.mem.swap_used || 0) > 1073741824 ? theme.warn : theme.text }
             Item { Layout.fillWidth: true }
             ColumnLayout {
                 visible: !root.unified || root.split
                 spacing: 2
-                PlainText { text: root.unified ? qsTr("GPU memory, last 2 min") : qsTr("VRAM, last 2 min"); color: S.dim; font.pixelSize: 11 }
+                PlainText { text: root.unified ? qsTr("GPU memory, last 2 min") : qsTr("VRAM, last 2 min"); color: theme.dim; font.pixelSize: 11 }
                 Graph {
+                    gridColor: theme.grid
                     Layout.preferredWidth: 220
                     Layout.preferredHeight: 30
                     values: root.host ? root.host.gpuMemoryHistory : []
                     // Scaled to recent use, so a 3 GiB job is visible against a 110 GiB pool.
                     maximum: Math.max(1, Math.max.apply(null, root.host && root.host.gpuMemoryHistory.length ? root.host.gpuMemoryHistory : [0]) * 1.25)
-                    color: S.gpu
+                    color: theme.gpu
                 }
             }
         }

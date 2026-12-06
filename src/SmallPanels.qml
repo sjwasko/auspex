@@ -15,6 +15,9 @@ RowLayout {
     readonly property var fs: sample.root_fs || null
     readonly property var nets: sample.net || []
     readonly property var throttling: sample.throttling || []
+    // Thermal throttling is red; a power cap (normal under load) is amber.
+    readonly property bool thermal: S.anyThermal(throttling)
+    readonly property color throttleColor: thermal ? theme.bad : theme.warn
     readonly property var info: host && host.hello.gpu ? host.hello.gpu : ({})
     readonly property bool unified: info.unified !== false
     readonly property bool tegra: info.vendor === "tegra"
@@ -25,6 +28,19 @@ RowLayout {
     // A Jetson draws tens of watts, not the 120 W of a Strix Halo.
     readonly property real powerScale: tegra ? Math.max(10, (gpu.cap_w || 25) * 1.2)
                                      : unified ? Math.max(140, gpu.cap_w || 0) : Math.max(10, (gpu.cap_w || 100) * 1.1)
+    // CPU and graphics shares of the chip's power, where the SMU splits them.
+    readonly property string powerSplit: {
+        var parts = []
+        if (!F.missing(gpu.cores_w)) parts.push(qsTr("CPU %1").arg(F.watts(gpu.cores_w)))
+        if (!F.missing(gpu.gfx_w)) parts.push(qsTr("GFX %1").arg(F.watts(gpu.gfx_w)))
+        return parts.length === 2 ? parts.join(" · ") : ""
+    }
+    readonly property real diskUsed: fs && fs.total ? fs.used / fs.total : 0
+    function total(key) {
+        var t = 0
+        for (var i = 0; i < nets.length; i++) t += nets[i][key] || 0
+        return t
+    }
     spacing: 12
 
     Panel {
@@ -34,20 +50,21 @@ RowLayout {
         title: qsTr("NPU")
         note: root.npu ? (root.npu.awake ? qsTr("awake") : qsTr("asleep")) : ""
         value: root.npu ? F.pct(root.npu.activity) : qsTr("None")
-        valueColor: S.npu
+        valueColor: theme.npu
         ColumnLayout {
             anchors.fill: parent
             spacing: 6
             Graph {
+                gridColor: theme.grid
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 values: root.host ? root.host.npuHistory : []
-                color: S.npu
+                color: theme.npu
             }
             PlainText {
                 text: !root.npu ? qsTr("No NPU found")
                      : qsTr("Power %1 · state %2").arg(F.watts(root.npu.power_w)).arg(root.npu.state || "—")
-                color: S.dim; font.pixelSize: 12
+                color: theme.dim; font.pixelSize: 12
             }
         }
     }
@@ -56,9 +73,10 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         title: qsTr("Power")
-        note: root.powerNeedsRoot ? qsTr("needs root") : root.tegra ? qsTr("whole module") : root.unified ? qsTr("whole chip") : qsTr("GPU board")
+        note: root.powerNeedsRoot ? qsTr("needs root") : root.powerSplit !== "" ? root.powerSplit
+            : root.tegra ? qsTr("whole module") : root.unified ? qsTr("whole chip") : qsTr("GPU board")
         value: root.powerNeedsRoot ? "—" : root.gpu.power_w === null && !root.unified ? qsTr("No sensor") : F.watts(root.gpu.power_w !== undefined ? root.gpu.power_w : root.gpu.socket_w)
-        valueColor: root.throttling.length ? S.warn : S.text
+        valueColor: root.throttling.length ? root.throttleColor : theme.text
         ColumnLayout {
             anchors.fill: parent
             spacing: 6
@@ -70,23 +88,28 @@ RowLayout {
                 wrapMode: Text.Wrap
                 text: root.apple ? qsTr("macOS reports power only to root (powermetrics).")
                                  : qsTr("Intel's power counter (RAPL) is readable only by root.")
-                color: S.dim; font.pixelSize: 12
+                color: theme.dim; font.pixelSize: 12
             }
             Graph {
+                gridColor: theme.grid
                 visible: !root.powerNeedsRoot
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 values: root.host ? root.host.powerHistory : []
+                // The graphics share as a line under the whole chip.
+                values2: root.powerSplit !== "" ? (root.host.histories.gfxPower || []) : []
                 maximum: root.powerScale
-                color: root.throttling.length ? S.warn : S.text
+                color: theme.text
+                color2: theme.gpu
             }
             PlainText {
                 Layout.fillWidth: true
-                text: root.throttling.length ? qsTr("Throttling: %1").arg(root.throttling.join(", "))
+                text: root.throttling.length ? (root.thermal ? qsTr("Thermal throttling: %1") : qsTr("Power cap: %1")).arg(root.throttling.join(", "))
                      : root.tegra && root.gpu.power_mode ? qsTr("No throttling · mode %1").arg(root.gpu.power_mode)
                      : !root.unified && root.gpu.cap_w ? qsTr("No throttling · limit %1").arg(F.watts(root.gpu.cap_w)) : qsTr("No throttling")
-                color: root.throttling.length ? S.warn : S.dim
+                color: root.throttling.length ? root.throttleColor : theme.dim
                 font.pixelSize: 12
+                font.weight: root.throttling.length ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
             }
         }
@@ -98,7 +121,9 @@ RowLayout {
         title: qsTr("Disk")
         note: root.disk ? root.disk.name : ""
         value: root.disk ? F.pct(root.disk.active) : "—"
-        valueColor: S.disk
+        valueColor: theme.disk
+        // Over 90 % full is worth a look.
+        border.color: root.diskUsed > 0.9 ? S.tint(theme.bad, 0.6) : theme.border
         ColumnLayout {
             anchors.fill: parent
             spacing: 6
@@ -108,8 +133,8 @@ RowLayout {
             Meter {
                 label: qsTr("Space used")
                 value: root.fs ? qsTr("%1 / %2").arg(F.bytes(root.fs.used, 0)).arg(F.bytes(root.fs.total, 0)) : "—"
-                fraction: root.fs ? root.fs.used / root.fs.total : 0
-                color: S.disk
+                fraction: root.diskUsed
+                color: root.diskUsed > 0.9 ? theme.bad : theme.disk
             }
         }
     }
@@ -118,19 +143,23 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         title: qsTr("Network")
-        note: root.nets.length ? root.nets[0].name : ""
+        note: root.nets.length > 2 ? qsTr("%1 interfaces").arg(root.nets.length) : root.nets.length ? root.nets[0].name : ""
+        // Received on every interface together.
+        value: root.nets.length ? qsTr("↓ %1").arg(F.rate(root.total("rx_bps"))) : "—"
+        valueColor: theme.net
         ColumnLayout {
             anchors.fill: parent
             spacing: 6
             Repeater {
                 model: root.nets.slice(0, 2)
-                delegate: ColumnLayout {
+                delegate: RowLayout {
                     required property var modelData
-                    spacing: 2
-                    PlainText { text: modelData.name; color: S.dim; font.pixelSize: 11 }
+                    Layout.fillWidth: true
+                    spacing: 8
+                    PlainText { text: modelData.name; color: theme.dim; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                     PlainText {
                         text: qsTr("↓ %1   ↑ %2").arg(F.rate(modelData.rx_bps)).arg(F.rate(modelData.tx_bps))
-                        color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                        color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold
                     }
                 }
             }

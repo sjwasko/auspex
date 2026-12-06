@@ -91,8 +91,8 @@ Flickable {
     }
     function timeText(t, span) {
         var d = new Date(t * 1000)
-        if (span <= 86400) return Qt.formatDateTime(d, "HH:mm")
-        if (span <= 30 * 86400) return Qt.formatDateTime(d, "MMM d HH:mm")
+        if (span <= 86400) return Qt.formatDateTime(d, "h:mm AP")
+        if (span <= 30 * 86400) return Qt.formatDateTime(d, "MMM d, h:mm AP")
         return Qt.formatDate(d, "MMM d")
     }
     function energyText(j) {
@@ -134,53 +134,36 @@ Flickable {
             spacing: 8
             Repeater {
                 model: root.gpuList
-                delegate: Rectangle {
+                delegate: Chip {
                     required property var modelData
-                    readonly property bool chosen: modelData.id === root.gpuId
-                    height: 30
-                    width: chip.implicitWidth + 24
-                    radius: Math.min(15, theme.radius)
-                    color: chosen ? Qt.rgba(1, 1, 1, 0.08) : chipHover.hovered ? Qt.rgba(1, 1, 1, 0.04) : "transparent"
-                    border.color: chosen ? theme.accent : S.border
-                    HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: root.gpuId = modelData.id }
-                    PlainText {
-                        id: chip
-                        anchors.centerIn: parent
-                        text: qsTr("%1 · %2").arg(modelData.host).arg(modelData.name || modelData.vendor)
-                        color: chosen ? S.text : S.dim
-                        font.pixelSize: 12
-                    }
+                    implicitHeight: 30
+                    clickable: true
+                    checked: modelData.id === root.gpuId
+                    text: qsTr("%1 · %2").arg(modelData.host).arg(modelData.name || modelData.vendor)
+                    onClicked: root.gpuId = modelData.id
                 }
             }
             Item { width: 16; height: 30 }
             Repeater {
                 model: root.ranges
-                delegate: Rectangle {
+                delegate: Chip {
                     required property var modelData
                     required property int index
-                    readonly property bool chosen: index === root.rangeIndex && !root.zoomed
-                    height: 30
-                    width: rangeText.implicitWidth + 20
-                    radius: Math.min(15, theme.radius)
-                    color: chosen ? Qt.rgba(1, 1, 1, 0.08) : rangeHover.hovered ? Qt.rgba(1, 1, 1, 0.04) : "transparent"
-                    border.color: chosen ? theme.accent : S.border
-                    HoverHandler { id: rangeHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: root.setRange(index) }
-                    PlainText { id: rangeText; anchors.centerIn: parent; text: modelData.label; color: chosen ? S.text : S.dim; font.pixelSize: 12 }
+                    implicitHeight: 30
+                    clickable: true
+                    checked: index === root.rangeIndex && !root.zoomed
+                    text: modelData.label
+                    onClicked: root.setRange(index)
                 }
             }
             Item { width: 16; height: 30 }
-            Rectangle {
-                height: 30
-                width: exportText.implicitWidth + 20
-                radius: Math.min(15, theme.radius)
-                color: exportHover.hovered ? Qt.rgba(1, 1, 1, 0.04) : "transparent"
-                border.color: S.border
+            Chip {
                 visible: root.gpuId >= 0
-                HoverHandler { id: exportHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: root.exportCsv() }
-                PlainText { id: exportText; anchors.centerIn: parent; text: qsTr("Export CSV"); color: S.dim; font.pixelSize: 12 }
+                implicitHeight: 30
+                clickable: true
+                text: qsTr("Export CSV")
+                tip: qsTr("Save this span as CSV (E)")
+                onClicked: root.exportCsv()
             }
         }
 
@@ -190,27 +173,27 @@ Flickable {
             visible: root.gpuId >= 0
             spacing: 12
             PlainText {
-                text: qsTr("%1 – %2").arg(Qt.formatDateTime(new Date(root.from * 1000), "MMM d HH:mm"))
-                                     .arg(Qt.formatDateTime(new Date(root.to * 1000), "MMM d HH:mm"))
-                color: S.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                text: qsTr("%1 – %2").arg(Qt.formatDateTime(new Date(root.from * 1000), "MMM d, h:mm AP"))
+                                     .arg(Qt.formatDateTime(new Date(root.to * 1000), "MMM d, h:mm AP"))
+                color: theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
             }
-            PlainText { text: root.tierText(root.result.tier); color: S.dim; font.pixelSize: 12 }
+            PlainText { text: root.tierText(root.result.tier); color: theme.dim; font.pixelSize: 12 }
             PlainText {
                 visible: root.hoverIndex >= 0
-                text: visible ? qsTr("at %1%2").arg(Qt.formatDateTime(new Date(root.hoverTime * 1000), root.to - root.from <= 86400 ? "HH:mm:ss" : "MMM d HH:mm"))
+                text: visible ? qsTr("at %1%2").arg(Qt.formatDateTime(new Date(root.hoverTime * 1000), root.to - root.from <= 86400 ? "h:mm:ss AP" : "MMM d, h:mm AP"))
                                  .arg(root.result.top && root.result.top[root.hoverIndex] ? qsTr(" · %1 on the GPU").arg(root.result.top[root.hoverIndex]) : "") : ""
-                color: theme.accent; font.pixelSize: 12
+                color: theme.accentText; font.pixelSize: 12
             }
             Item { Layout.fillWidth: true }
             PlainText {
                 text: root.zoomed ? qsTr("Zoomed in · Backspace to zoom out · ← → to move") : qsTr("Drag across a graph to zoom in · [ ] to change the range")
-                color: S.faint; font.pixelSize: 11
+                color: theme.faint; font.pixelSize: 11
             }
         }
         PlainText {
             visible: root.notice !== ""
             text: root.notice
-            color: S.dim; font.pixelSize: 12
+            color: theme.dim; font.pixelSize: 12
             Layout.fillWidth: true
             elide: Text.ElideMiddle
         }
@@ -220,15 +203,15 @@ Flickable {
             visible: root.gpuId >= 0
             Layout.fillWidth: true
             Layout.preferredHeight: Math.max(70, summaryFlow.implicitHeight + 28)
-            color: S.panel
-            border.color: S.border
+            color: theme.panel
+            border.color: theme.border
             radius: theme.radius
             Flow {
                 id: summaryFlow
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
                 spacing: 34
                 Stat { label: qsTr("Recorded"); value: F.duration(root.summary.seconds) }
-                Stat { label: qsTr("Average busy"); value: F.pct(root.summary.busy_avg); color: S.gpu }
+                Stat { label: qsTr("Average busy"); value: F.pct(root.summary.busy_avg); color: theme.gpu }
                 Stat { label: qsTr("Peak busy"); value: F.pct(root.summary.busy_max) }
                 Stat { label: qsTr("Average power"); value: F.watts(root.summary.power_avg) }
                 Stat { label: qsTr("Peak power"); value: F.watts(root.summary.power_max) }
@@ -237,7 +220,7 @@ Flickable {
                 Stat {
                     label: qsTr("Throttled")
                     value: F.missing(root.summary.throttled_s) ? "—" : F.duration(root.summary.throttled_s)
-                    color: root.summary.throttled_s > 0 ? S.warn : S.text
+                    color: root.summary.throttled_s > 0 ? theme.warn : theme.text
                 }
                 Stat { label: qsTr("Average bandwidth"); value: F.pct(root.summary.bandwidth_avg) }
                 Stat { label: qsTr("Peak GPU memory"); value: F.missing(root.summary.mem_max) ? "—" : qsTr("%1 GiB").arg(F.num(root.summary.mem_max, 1)) }
@@ -259,7 +242,7 @@ Flickable {
                 values: root.series.busy || []
                 values2: root.series.busy_max || []
                 line2Label: qsTr("peak")
-                color: S.gpu
+                color: theme.gpu
                 format: function (v) { return F.pct(v) }
             }
             HistoryGraph {
@@ -271,8 +254,8 @@ Flickable {
                 values2: root.series.power_max || []
                 line2Label: qsTr("peak")
                 maximum: root.maxOf(root.series.power_max, 10) * 1.15
-                color: S.text
-                color2: S.gpu
+                color: theme.text
+                color2: theme.gpu
                 format: function (v) { return F.watts(v) }
             }
             HistoryGraph {
@@ -284,8 +267,8 @@ Flickable {
                 values2: root.series.temp_max || []
                 line2Label: qsTr("peak")
                 maximum: 105
-                color: S.temperature
-                color2: S.bad
+                color: theme.temperature
+                color2: theme.bad
                 format: function (v) { return F.temp(v) }
             }
             HistoryGraph {
@@ -296,8 +279,8 @@ Flickable {
                 values: root.series.bandwidth || []
                 values2: root.series.bandwidth_max || []
                 line2Label: qsTr("peak")
-                color: S.cpu
-                color2: S.warn
+                color: theme.cpu
+                color2: theme.warn
                 format: function (v) { return F.pct(v) }
             }
             HistoryGraph {
@@ -306,7 +289,7 @@ Flickable {
                 title: qsTr("Shader clock")
                 values: root.series.mhz || []
                 maximum: root.maxOf(root.series.mhz, 500) * 1.1
-                color: S.gpu
+                color: theme.gpu
                 format: function (v) { return F.mhz(v) }
             }
             HistoryGraph {
@@ -315,7 +298,7 @@ Flickable {
                 title: qsTr("GPU memory")
                 values: root.series.mem_gib || []
                 maximum: root.maxOf(root.series.mem_gib, 1) * 1.2
-                color: S.vram
+                color: theme.vram
                 format: function (v) { return F.missing(v) ? "—" : qsTr("%1 GiB").arg(F.num(v, 1)) }
             }
             HistoryGraph {
@@ -326,7 +309,7 @@ Flickable {
                 values: root.series.media || []
                 values2: root.series.dec || []
                 line2Label: qsTr("decode")
-                color: S.vram
+                color: theme.vram
                 format: function (v) { return F.pct(v) }
             }
             HistoryGraph {
@@ -337,8 +320,8 @@ Flickable {
                 values: (root.series.throttled || []).map(function (v) { return v * 100 })
                 values2: root.series.held || []
                 line2Label: qsTr("held back")
-                color: S.warn
-                color2: S.bad
+                color: theme.warn
+                color2: theme.bad
                 format: function (v) { return F.pct(v) }
             }
         }
@@ -354,7 +337,7 @@ Flickable {
                     Layout.fillWidth: true
                     horizontalAlignment: index === 0 ? Text.AlignLeft : index === 4 ? Text.AlignRight : Text.AlignHCenter
                     text: root.timeText(root.from + (root.to - root.from) * index / 4, root.to - root.from)
-                    color: S.faint; font.pixelSize: 11
+                    color: theme.faint; font.pixelSize: 11
                 }
             }
         }
@@ -371,7 +354,7 @@ Flickable {
                 PlainText {
                     visible: !(root.summary.top || []).length
                     text: qsTr("No GPU process was recorded in this span.")
-                    color: S.dim; font.pixelSize: 12
+                    color: theme.dim; font.pixelSize: 12
                 }
                 Repeater {
                     model: root.summary.top || []
@@ -379,18 +362,18 @@ Flickable {
                         required property var modelData
                         Layout.fillWidth: true
                         spacing: 10
-                        PlainText { text: modelData.name; color: S.text; font.pixelSize: 12; Layout.preferredWidth: 200; elide: Text.ElideRight }
+                        PlainText { text: modelData.name; color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 200; elide: Text.ElideRight }
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 6
-                            radius: 3
-                            color: S.track
+                            radius: Math.min(3, theme.radius)
+                            color: theme.track
                             Rectangle {
                                 width: parent.width * Math.min(1, modelData.seconds / Math.max(1, root.summary.seconds || 1))
-                                height: parent.height; radius: 3; color: S.gpu
+                                height: parent.height; radius: Math.min(3, theme.radius); color: theme.gpu
                             }
                         }
-                        PlainText { text: F.duration(modelData.seconds); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: F.duration(modelData.seconds); color: theme.dim; font.pixelSize: 12; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
                     }
                 }
             }
@@ -406,21 +389,21 @@ Flickable {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 text: qsTr("No history yet")
-                color: S.text; font.pixelSize: 18; font.weight: Font.DemiBold
+                color: theme.text; font.pixelSize: 18; font.weight: Font.DemiBold
             }
             PlainText {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 text: qsTr("auspex records every GPU it watches, once a second, and keeps a year. To keep recording while this window is closed, run auspex record as a user service: systemctl --user enable --now auspex-record")
-                color: S.dim; font.pixelSize: 13
+                color: theme.dim; font.pixelSize: 13
             }
         }
         PlainText {
             Layout.fillWidth: true
             visible: root.gpuId >= 0 && !history.recording
             text: qsTr("Another auspex (likely the auspex-record service) is recording; this window reads its history.")
-            color: S.faint; font.pixelSize: 11
+            color: theme.faint; font.pixelSize: 11
         }
     }
 }

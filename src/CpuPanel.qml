@@ -25,7 +25,7 @@ Panel {
     title: qsTr("CPU")
     note: hello.threads ? qsTr("%1 threads · up to %2").arg(hello.threads).arg(F.mhz(hello.cpu_max_mhz)) : ""
     value: F.pct(cpu.util)
-    valueColor: S.cpu
+    valueColor: theme.cpu
 
     ColumnLayout {
         anchors.fill: parent
@@ -39,10 +39,10 @@ Panel {
             // CPU, clock, temperature and power as LED columns.
             Repeater {
                 model: [
-                    { label: qsTr("CPU"), color: S.cpu, fraction: (root.cpu.util || 0) / 100, text: F.pct(root.cpu.util) },
-                    { label: qsTr("Clock"), color: S.text, fraction: root.hello.cpu_max_mhz ? root.avgMhz / root.hello.cpu_max_mhz : 0, text: F.mhz(root.avgMhz || null) },
-                    { label: qsTr("Temp"), color: S.temperature, fraction: (root.cpu.temp_c || 0) / 105, text: F.temp(root.cpu.temp_c) },
-                    { label: qsTr("Power"), color: S.gpu, fraction: (root.gpu.cores_w || 0) / 120, text: F.watts(root.gpu.cores_w) }
+                    { label: qsTr("CPU"), color: theme.cpu, fraction: (root.cpu.util || 0) / 100, text: F.pct(root.cpu.util) },
+                    { label: qsTr("Clock"), color: theme.text, fraction: root.hello.cpu_max_mhz ? root.avgMhz / root.hello.cpu_max_mhz : 0, text: F.mhz(root.avgMhz || null) },
+                    { label: qsTr("Temp"), color: theme.temperature, fraction: (root.cpu.temp_c || 0) / 105, text: F.temp(root.cpu.temp_c) },
+                    { label: qsTr("Power"), color: theme.gpu, fraction: (root.gpu.cores_w || 0) / 120, text: F.watts(root.gpu.cores_w) }
                 ]
                 delegate: ColumnLayout {
                     required property var modelData
@@ -59,7 +59,7 @@ Panel {
                         gap: 2
                         value: modelData.fraction
                     }
-                    PlainText { text: modelData.text; color: S.text; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
+                    PlainText { text: modelData.text; color: theme.text; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
                 }
             }
 
@@ -78,12 +78,12 @@ Panel {
                         x: 36
                         spacing: 14
                         Repeater {
-                            model: [[qsTr("Utilization"), S.cpu], [qsTr("Kernel"), S.kernel], [qsTr("Temperature"), S.temperature]]
+                            model: [[qsTr("Utilization"), theme.cpu], [qsTr("Kernel"), theme.kernel], [qsTr("Temperature"), theme.temperature]]
                             delegate: Row {
                                 required property var modelData
                                 spacing: 5
                                 Rectangle { width: 12; height: 2; color: modelData[1]; anchors.verticalCenter: parent.verticalCenter }
-                                PlainText { text: modelData[0]; color: S.dim; font.pixelSize: 11 }
+                                PlainText { text: modelData[0]; color: theme.dim; font.pixelSize: 11 }
                             }
                         }
                     }
@@ -103,25 +103,26 @@ Panel {
                                 required property int index
                                 y: index * (parent.height - height) / 2
                                 anchors.right: parent.right
-                                text: modelData; color: S.faint; font.pixelSize: 9
+                                text: modelData; color: theme.faint; font.pixelSize: 9
                             }
                         }
                     }
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        color: S.graphBack
-                        border.color: S.frame
+                        color: theme.graphBack
+                        border.color: theme.frame
                         radius: Math.min(3, theme.radius)
                         Graph {
+                            gridColor: theme.grid
                             anchors { fill: parent; margins: 1 }
                             values: root.host ? root.host.cpuHistory : []
                             values2: root.hist.cpuKernel || []
                             values3: root.hist.cpuTemp || []
                             maximum3: 110
-                            color: S.cpu
-                            color2: S.kernel
-                            color3: S.temperature
+                            color: theme.cpu
+                            color2: theme.kernel
+                            color3: theme.temperature
                             offset: root.host ? root.host.sampleCount : 0
                         }
                     }
@@ -134,7 +135,7 @@ Panel {
                                 required property var modelData
                                 required property int index
                                 y: index * (parent.height - height) / 2
-                                text: modelData; color: S.temperature; opacity: 0.7; font.pixelSize: 9
+                                text: modelData; color: theme.temperature; opacity: theme.dark ? 0.7 : 1; font.pixelSize: 9
                             }
                         }
                     }
@@ -153,10 +154,10 @@ Panel {
                 ColumnLayout {
                     spacing: 0
                     Layout.preferredWidth: 72
-                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(index) : root.hello.cpu_group_names && root.hello.cpu_group_names[index] ? qsTr("%1 cores").arg(root.hello.cpu_group_names[index]) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(index) : qsTr("Cores"); color: S.dim; font.pixelSize: 11 }
+                    PlainText { text: root.hello.cpu_group === "CCD" ? qsTr("CCD %1").arg(index) : root.hello.cpu_group_names && root.hello.cpu_group_names[index] ? qsTr("%1 cores").arg(root.hello.cpu_group_names[index]) : root.hello.cpu_group === "Cluster" ? qsTr("Cluster %1").arg(index) : qsTr("Cores"); color: theme.dim; font.pixelSize: 11 }
                     PlainText {
                         text: F.mhz(root.cpu.ccd_mhz ? root.cpu.ccd_mhz[index] : null)
-                        color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold
+                        color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold
                     }
                 }
                 // Each thread is a short LED column, sized from this fixed

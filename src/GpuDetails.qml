@@ -96,18 +96,18 @@ Flickable {
             Layout.fillWidth: true
             // Grows a line when the stats wrap, rather than hiding them.
             Layout.preferredHeight: Math.max(70, statFlow.implicitHeight + 28)
-            color: S.panel
-            border.color: S.border
+            color: theme.panel
+            border.color: theme.border
             radius: theme.radius
             Flow {
                 id: statFlow
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
                 spacing: 34
-                Stat { label: qsTr("Busy"); value: F.pct(root.gpu.busy); color: S.gpu }
+                Stat { label: qsTr("Busy"); value: F.pct(root.gpu.busy); color: theme.gpu }
                 Stat { visible: !root.apple || root.hasClock; label: qsTr("Shader clock"); value: F.mhz(root.gpu.mhz) }
                 Stat { visible: root.apple; label: qsTr("Renderer · tiler"); value: qsTr("%1 · %2").arg(F.pct(root.gpu.renderer)).arg(F.pct(root.gpu.tiler)) }
-                Stat { visible: root.apple && !root.hasPower; label: qsTr("Clock · power"); value: qsTr("need root on macOS"); color: S.dim }
-                Stat { visible: root.apple && !!root.gpu.thermal_pressure; label: qsTr("Thermal pressure"); value: root.gpu.thermal_pressure || "—"; color: root.gpu.thermal_pressure && root.gpu.thermal_pressure !== "Nominal" ? S.warn : S.text }
+                Stat { visible: root.apple && !root.hasPower; label: qsTr("Clock · power"); value: qsTr("need root on macOS"); color: theme.dim }
+                Stat { visible: root.apple && !!root.gpu.thermal_pressure; label: qsTr("Thermal pressure"); value: root.gpu.thermal_pressure || "—"; color: root.gpu.thermal_pressure && root.gpu.thermal_pressure !== "Nominal" ? theme.warn : theme.text }
                 Stat { visible: root.apple && root.gpu.ane_w !== null && root.gpu.ane_w !== undefined; label: qsTr("Neural Engine power"); value: F.watts(root.gpu.ane_w) }
                 Stat {
                     visible: root.amd
@@ -165,7 +165,7 @@ Flickable {
                     visible: !root.tegra && !root.intel
                     label: root.unified ? qsTr("GPU memory") : qsTr("VRAM")
                     value: root.unified ? F.bytes(root.gpuMemUsed) : qsTr("%1 / %2").arg(F.bytes(root.mem.vram_used)).arg(F.bytes(root.mem.vram_total, 0))
-                    color: S.gpu
+                    color: theme.gpu
                 }
                 Stat { visible: root.nvidia; label: qsTr("Memory controller"); value: F.pct(root.gpu.mem_busy) }
                 Stat {
@@ -176,7 +176,7 @@ Flickable {
                 }
                 // NVML's violation counters: the share of time the clock was
                 // held below what was asked for, by cause.
-                Stat { visible: root.nvidia; label: qsTr("Clock held back"); value: root.heldText(); color: root.heldText() !== qsTr("none") && root.heldText() !== "—" ? S.warn : S.text }
+                Stat { visible: root.nvidia; label: qsTr("Clock held back"); value: root.heldText(); color: root.heldText() !== qsTr("none") && root.heldText() !== "—" ? theme.warn : theme.text }
                 Stat {
                     visible: root.nvidia && root.gpu.energy_j !== null && root.gpu.energy_j !== undefined
                     label: qsTr("Energy since driver load")
@@ -194,7 +194,7 @@ Flickable {
                          : root.gpu.dram_pct !== undefined && root.gpu.dram_pct !== null
                            ? qsTr("%1 GB/s · %2 of peak").arg(F.num((root.gpu.dram_read_mbs + root.gpu.dram_write_mbs) / 1000, 1)).arg(F.pct(root.gpu.dram_pct))
                            : qsTr("%1 GB/s").arg(F.num((root.gpu.dram_read_mbs + root.gpu.dram_write_mbs) / 1000, 1))
-                    color: (root.gpu.dram_pct || 0) > 80 ? S.warn : S.text
+                    color: (root.gpu.dram_pct || 0) > 80 ? theme.warn : theme.text
                 }
                 Stat {
                     visible: root.amd && root.gpu.uclk_mhz !== undefined
@@ -217,14 +217,15 @@ Flickable {
                 title: qsTr("Busy")
                 note: root.apple ? qsTr("with renderer as the line") : root.nvidia ? qsTr("with decode as the line") : root.tegra ? qsTr("with video engines awake as the line") : root.intel ? qsTr("time awake, with video (your apps) as the line") : qsTr("with media engine as the line")
                 value: F.pct(root.gpu.busy)
-                valueColor: S.gpu
+                valueColor: theme.gpu
                 Graph {
+                    gridColor: theme.grid
                     anchors.fill: parent
                     values: root.host ? root.host.gpuHistory : []
                     values2: root.apple ? (root.hist.renderer || []) : root.nvidia ? (root.hist.dec || []) : (root.hist.media || [])
-                    color: S.gpu
-                    color2: S.vram
-                    frameColor: S.frame
+                    color: theme.gpu
+                    color2: theme.vram
+                    frameColor: theme.frame
                     offset: root.offset
                 }
             }
@@ -236,11 +237,12 @@ Flickable {
                 note: root.apple ? qsTr("geometry stage, busy %") : root.hello.gpu_max_mhz ? qsTr("of %1").arg(F.mhz(root.hello.gpu_max_mhz)) : ""
                 value: root.apple ? F.pct(root.gpu.tiler) : F.mhz(root.gpu.mhz)
                 Graph {
+                    gridColor: theme.grid
                     anchors.fill: parent
                     values: root.apple ? (root.hist.tiler || []) : (root.hist.gpuClock || [])
                     maximum: root.apple ? 100 : (root.hello.gpu_max_mhz || 3000)
-                    color: S.gpu
-                    frameColor: S.frame
+                    color: theme.gpu
+                    frameColor: theme.frame
                     offset: root.offset
                 }
             }
@@ -253,14 +255,15 @@ Flickable {
                     : root.unified ? qsTr("whole chip, with graphics as the line") : qsTr("GPU board")
                 value: root.hasPower ? F.watts(root.gpu.power_w) : "—"
                 Graph {
+                    gridColor: theme.grid
                     anchors.fill: parent
                     visible: root.hasPower
                     values: root.host ? root.host.powerHistory : []
                     values2: root.unified ? (root.hist.gfxPower || []) : []
                     maximum: root.powerScale
-                    color: S.text
-                    color2: S.gpu
-                    frameColor: S.frame
+                    color: theme.text
+                    color2: theme.gpu
+                    frameColor: theme.frame
                     offset: root.offset
                 }
                 PlainText {
@@ -273,7 +276,7 @@ Flickable {
                                          : root.intel ? qsTr("Intel's power counter (RAPL) is readable only by root.")
                                          : root.apple ? qsTr("macOS reports power and temperatures only to root (powermetrics).")
                                          : qsTr("This GPU does not report its power.")
-                    color: S.dim; font.pixelSize: 13
+                    color: theme.dim; font.pixelSize: 13
                 }
             }
             // A Jetson or an Intel iGPU shows nothing about memory traffic
@@ -287,13 +290,14 @@ Flickable {
                 note: root.intel ? qsTr("CPU package; the GPU has no sensor of its own") : qsTr("GPU, with CPU as the line")
                 value: F.temp(root.gpu.temp_c)
                 Graph {
+                    gridColor: theme.grid
                     anchors.fill: parent
                     values: root.hist.gpuTemp || []
                     values2: root.intel ? [] : (root.hist.cpuTemp || [])
                     maximum: 105
-                    color: S.temperature
-                    color2: S.cpu
-                    frameColor: S.frame
+                    color: theme.temperature
+                    color2: theme.cpu
+                    frameColor: theme.frame
                     offset: root.offset
                 }
             }
@@ -306,13 +310,14 @@ Flickable {
                 title: qsTr("GPU memory")
                 note: qsTr("in use by Metal, of %1 unified").arg(F.bytes(root.mem.total, 0))
                 value: F.bytes(root.gpuMemUsed)
-                valueColor: S.gpu
+                valueColor: theme.gpu
                 Graph {
+                    gridColor: theme.grid
                     anchors.fill: parent
                     values: root.host ? root.host.gpuMemoryHistory : []
                     maximum: Math.max(1, (root.mem.total || 0) / 1073741824)
-                    color: S.gpu
-                    frameColor: S.frame
+                    color: theme.gpu
+                    frameColor: theme.frame
                     offset: root.offset
                 }
             }
@@ -329,17 +334,19 @@ Flickable {
                      : root.gpu.dram_pct !== undefined && root.gpu.dram_pct !== null ? F.pct(root.gpu.dram_pct)
                      : qsTr("R %1  W %2 GB/s").arg(F.num(root.gpu.dram_read_mbs / 1000, 1)).arg(F.num(root.gpu.dram_write_mbs / 1000, 1))
                 Graph {
+                    gridColor: theme.grid
                     anchors.fill: parent
                     visible: root.nvidia
                     values: root.hist.memBusy || []
                     // VRAM used, as a percentage of the card's memory.
                     values2: (root.hist.vramUsed || []).map(function (g) { return root.mem.vram_total ? 100 * g * 1073741824 / root.mem.vram_total : NaN })
-                    color: S.cpu
-                    color2: S.vram
-                    frameColor: S.frame
+                    color: theme.cpu
+                    color2: theme.vram
+                    frameColor: theme.frame
                     offset: root.offset
                 }
                 Graph {
+                    gridColor: theme.grid
                     anchors.fill: parent
                     visible: !root.nvidia
                     values: root.hist.dramRead || []
@@ -347,9 +354,9 @@ Flickable {
                     // Against the memory's peak when it's known; otherwise
                     // scaled to the busiest moment, with room above it.
                     maximum: root.peakGbs ? root.peakGbs * 1000 : Math.max(1000, Math.max.apply(null, (root.hist.dramRead || [0]).concat(root.hist.dramWrite || [0]).filter(function (v) { return !isNaN(v) })) * 1.2)
-                    color: S.cpu
-                    color2: S.warn
-                    frameColor: S.frame
+                    color: theme.cpu
+                    color2: theme.warn
+                    frameColor: theme.frame
                     offset: root.offset
                 }
             }
@@ -375,9 +382,9 @@ Flickable {
                             required property var modelData
                             Layout.fillWidth: true
                             spacing: 10
-                            PlainText { text: qsTranslate("Clock", modelData.name); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 110 }
-                            PlainText { text: F.mhz(modelData.mhz); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
-                            PlainText { text: root.clockLevels(modelData); color: S.faint; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                            PlainText { text: qsTranslate("Clock", modelData.name); color: theme.dim; font.pixelSize: 12; Layout.preferredWidth: 110 }
+                            PlainText { text: F.mhz(modelData.mhz); color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                            PlainText { text: root.clockLevels(modelData); color: theme.faint; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -396,7 +403,7 @@ Flickable {
                     PlainText {
                         visible: !(root.info.throttle_kinds || []).length
                         text: qsTr("This GPU doesn't report why it slows down.")
-                        color: S.dim; font.pixelSize: 12
+                        color: theme.dim; font.pixelSize: 12
                     }
                     Repeater {
                         model: root.info.throttle_kinds || []
@@ -404,21 +411,23 @@ Flickable {
                             required property var modelData
                             readonly property int seconds: root.throttleSeconds[modelData] || 0
                             readonly property bool now: (root.sample.throttling || []).indexOf(modelData) >= 0
+                            // Thermal reasons in red, power caps in amber.
+                            readonly property color tint: S.thermal(modelData) ? theme.bad : theme.warn
                             Layout.fillWidth: true
                             spacing: 10
-                            Rectangle { width: 8; height: 8; radius: 4; color: now ? S.warn : seconds ? Qt.darker(S.warn, 2) : S.track }
-                            PlainText { text: qsTranslate("Throttle", modelData); color: now ? S.warn : S.dim; font.pixelSize: 12; Layout.preferredWidth: 140; elide: Text.ElideRight }
+                            Rectangle { width: 8; height: 8; radius: 4; color: now ? tint : seconds ? S.tint(tint, 0.45) : theme.track }
+                            PlainText { text: qsTranslate("Throttle", modelData); color: now ? tint : theme.dim; font.pixelSize: 12; Layout.preferredWidth: 150; elide: Text.ElideRight }
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 5
-                                radius: 2
-                                color: S.track
+                                radius: Math.min(2, theme.radius)
+                                color: theme.track
                                 Rectangle {
                                     width: parent.width * Math.min(1, seconds / Math.max(1, root.host ? root.host.throttleHistory.length : 1))
-                                    height: parent.height; radius: 2; color: S.warn
+                                    height: parent.height; radius: parent.radius; color: tint
                                 }
                             }
-                            PlainText { text: qsTr("%1 s").arg(seconds); color: S.text; font.pixelSize: 12; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight }
+                            PlainText { text: qsTr("%1 s").arg(seconds); color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight }
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -434,11 +443,11 @@ Flickable {
                 title: qsTr("NPU")
                 note: root.npu ? (root.npu.awake ? qsTr("awake") : qsTr("asleep")) : ""
                 value: root.npu ? F.pct(root.npu.activity) : qsTr("None")
-                valueColor: S.npu
+                valueColor: theme.npu
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 8
-                    PlainText { text: qsTr("Activity per column"); color: S.dim; font.pixelSize: 11 }
+                    PlainText { text: qsTr("Activity per column"); color: theme.dim; font.pixelSize: 11 }
                     Row {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 70
@@ -450,13 +459,13 @@ Flickable {
                                 width: (parent.width - 6 * 7) / 8
                                 height: parent.height
                                 radius: Math.min(3, theme.radius)
-                                color: S.track
+                                color: theme.track
                                 Rectangle {
                                     anchors.bottom: parent.bottom
                                     width: parent.width
                                     height: parent.height * Math.max(0.03, Math.min(1, (modelData || 0) / 100))
                                     radius: parent.radius
-                                    color: S.npu
+                                    color: theme.npu
                                 }
                             }
                         }
@@ -487,8 +496,8 @@ Flickable {
                             required property var modelData
                             Layout.fillWidth: true
                             spacing: 10
-                            PlainText { text: qsTranslate("Device", modelData[0]); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 120 }
-                            PlainText { text: modelData[1]; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                            PlainText { text: qsTranslate("Device", modelData[0]); color: theme.dim; font.pixelSize: 12; Layout.preferredWidth: 120 }
+                            PlainText { text: modelData[1]; color: theme.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -504,7 +513,7 @@ Flickable {
                 : root.amd ? qsTr("your processes, plus every user's ROCm jobs; ~ marks an estimate") : qsTr("your own processes; others need root to read")
             value: root.tegra || root.intel || root.apple ? "" : root.unified ? qsTr("%1 GTT · %2 VRAM").arg(F.bytes(root.mem.gtt_used)).arg(F.bytes(root.mem.vram_used))
                                 : qsTr("%1 of %2 VRAM").arg(F.bytes(root.mem.vram_used)).arg(F.bytes(root.mem.vram_total, 0))
-            valueColor: S.gpu
+            valueColor: theme.gpu
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
@@ -520,7 +529,7 @@ Flickable {
                         delegate: PlainText {
                             required property var modelData
                             text: modelData[0]
-                            color: S.dim; font.pixelSize: 11; font.weight: Font.DemiBold
+                            color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold
                             Layout.preferredWidth: modelData[1]
                             Layout.fillWidth: modelData[1] < 0
                             horizontalAlignment: modelData[2] === "l" ? Text.AlignLeft : Text.AlignRight
@@ -534,7 +543,7 @@ Flickable {
                         : qsTr("No process of yours holds GPU memory.")
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
-                    color: S.dim; font.pixelSize: 12
+                    color: theme.dim; font.pixelSize: 12
                     Layout.topMargin: 4
                 }
                 Repeater {
@@ -544,14 +553,19 @@ Flickable {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 26
                         spacing: 8
-                        PlainText { text: "" + modelData.pid; color: S.text; font.pixelSize: 12; Layout.preferredWidth: 80 }
-                        PlainText { text: modelData.name; color: S.text; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
-                        PlainText { text: (modelData.gpu_estimated ? "~" : "") + F.pct(modelData.gpu); color: modelData.gpu > 0 ? S.gpu : S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
-                        PlainText { text: root.engineText(modelData); color: S.dim; font.pixelSize: 12; Layout.preferredWidth: 220; elide: Text.ElideRight }
-                        PlainText { visible: root.splitColumns; text: F.bytes(modelData.kfd && !modelData.gpu_gtt ? modelData.kfd.mem : modelData.gpu_gtt); color: S.gpu; font.pixelSize: 12; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
-                        PlainText { text: F.bytes(root.intel ? modelData.gpu_mem : modelData.gpu_vram); color: S.vram; font.pixelSize: 12; Layout.preferredWidth: root.splitColumns ? 100 : 110; horizontalAlignment: Text.AlignRight }
-                        PlainText { visible: root.splitColumns; text: F.bytes(modelData.gpu_mem); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
-                        PlainText { text: F.pct(modelData.cpu, 1); color: S.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: "" + modelData.pid; color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 80 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            PlainText { text: modelData.name; color: theme.text; font.pixelSize: 12; elide: Text.ElideRight; Layout.maximumWidth: implicitWidth; Layout.fillWidth: true }
+                            PlainText { text: modelData.cmd || ""; color: theme.faint; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                        }
+                        PlainText { text: (modelData.gpu_estimated ? "~" : "") + F.pct(modelData.gpu); color: modelData.gpu > 0 ? theme.gpu : theme.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: root.engineText(modelData); color: theme.dim; font.pixelSize: 12; Layout.preferredWidth: 220; elide: Text.ElideRight }
+                        PlainText { visible: root.splitColumns; text: F.bytes(modelData.kfd && !modelData.gpu_gtt ? modelData.kfd.mem : modelData.gpu_gtt); color: theme.gpu; font.pixelSize: 12; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: F.bytes(root.intel ? modelData.gpu_mem : modelData.gpu_vram); color: theme.vram; font.pixelSize: 12; Layout.preferredWidth: root.splitColumns ? 100 : 110; horizontalAlignment: Text.AlignRight }
+                        PlainText { visible: root.splitColumns; text: F.bytes(modelData.gpu_mem); color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
+                        PlainText { text: F.pct(modelData.cpu, 1); color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 70; horizontalAlignment: Text.AlignRight }
                     }
                 }
             }
