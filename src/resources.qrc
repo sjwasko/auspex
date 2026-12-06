@@ -5,6 +5,8 @@
         <file alias="Panel.qml">Panel.qml</file>
         <file alias="Meter.qml">Meter.qml</file>
         <file alias="Stat.qml">Stat.qml</file>
+        <file alias="Chip.qml">Chip.qml</file>
+        <file alias="ThemeButton.qml">ThemeButton.qml</file>
         <file alias="CpuPanel.qml">CpuPanel.qml</file>
         <file alias="GpuPanel.qml">GpuPanel.qml</file>
         <file alias="MemoryPanel.qml">MemoryPanel.qml</file>

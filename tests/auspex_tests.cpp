@@ -10,6 +10,7 @@
 #include <QtTest>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QSettings>
 
 #include "backend.h"
 #include "historystore.h"
@@ -285,10 +286,64 @@ private slots:
         QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         QVERIFY(write(response, "{\"int\":0}"));
 
+        // Rounding off (or no Hyprland) still gets soft 8 px corners.
         Theme theme(dir.path(), nullptr, command);
-        QCOMPARE(theme.radius(), 0);
+        QCOMPARE(theme.radius(), 8);
         QVERIFY(write(response, "{\"int\":6}"));
         QTRY_COMPARE(theme.radius(), 6);
+        QVERIFY(write(response, "{\"int\":0}"));
+        QTRY_COMPARE(theme.radius(), 8);
+    }
+
+    void themeModesAreSavedAndSystemFollowsOmarchy()
+    {
+        QTemporaryDir dir, config;
+        // Keep the test's settings out of the real ~/.config/auspex.
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path());
+        QDir(dir.path()).mkpath("theme");
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.mode(), QString("system"));
+        QVERIFY(theme.dark());
+        write(dir.path() + "/theme/light.mode", "");
+        QTRY_VERIFY(!theme.dark());
+
+        theme.cycleMode();
+        QCOMPARE(theme.mode(), QString("light"));
+        theme.cycleMode();
+        QCOMPARE(theme.mode(), QString("dark"));
+        QVERIFY(theme.dark());
+        QCOMPARE(Theme(dir.path()).mode(), QString("dark"));
+        // An override for screenshots isn't saved; nonsense is ignored.
+        theme.setMode("light", false);
+        QCOMPARE(Theme(dir.path()).mode(), QString("dark"));
+        theme.setMode("sepia");
+        QCOMPARE(theme.mode(), QString("light"));
+        theme.cycleMode();
+        QCOMPARE(theme.mode(), QString("dark"));
+        theme.cycleMode();
+        QCOMPARE(theme.mode(), QString("system"));
+    }
+
+    void themeTextReadsOnPanelsInBothPalettes()
+    {
+        QTemporaryDir dir, config;
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path());
+        Theme theme(dir.path());
+        for (const QString mode : {"dark", "light"}) {
+            theme.setMode(mode, false);
+            const QList<QColor> text{theme.text(), theme.dim(), theme.faint(), theme.cpu(), theme.gpu(), theme.vram(),
+                                     theme.npu(), theme.disk(), theme.net(), theme.warn(), theme.bad(), theme.good(),
+                                     theme.kernel(), theme.temperature(), theme.accentText()};
+            for (const QColor &c : text) {
+                QVERIFY2(Theme::contrast(c, theme.panel()) >= 4.5, qPrintable(mode + " " + c.name()));
+                QVERIFY2(Theme::contrast(c, theme.window()) >= 4.5 || c == theme.faint(), qPrintable(mode + " " + c.name()));
+            }
+            // Selection and hover tints must show on both surfaces.
+            QVERIFY(theme.selected().alpha() > theme.hover().alpha() && theme.hover().alpha() > 0);
+            QVERIFY(Theme::contrast(theme.border(), theme.panel()) > 1.15);
+        }
+        QVERIFY(theme.text() != QColor("#ebedf2"));
     }
 
     void translatorFallsBackToEnglish()

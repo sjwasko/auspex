@@ -22,7 +22,7 @@ Item {
             width: led.vertical ? led.width : led.segment
             height: led.vertical ? led.segment : led.height
             radius: Math.min(1.5, theme.radius)
-            color: S.led(index / Math.max(1, led.segments - 1), lit)
+            color: S.led(index / Math.max(1, led.segments - 1), lit, theme.dark)
         }
     }
 }

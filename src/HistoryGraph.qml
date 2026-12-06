@@ -13,8 +13,8 @@ Panel {
     property var values: []
     property var values2: []
     property real maximum: 100
-    property color color: S.gpu
-    property color color2: S.text
+    property color color: theme.gpu
+    property color color2: theme.text
     property var format: function (v) { return F.num(v) }
     property string line2Label
 
@@ -27,11 +27,12 @@ Panel {
 
     Rectangle {
         anchors.fill: parent
-        color: S.graphBack
-        border.color: S.frame
+        color: theme.graphBack
+        border.color: theme.frame
         radius: Math.min(3, theme.radius)
 
         Graph {
+            gridColor: theme.grid
             id: graph
             anchors { fill: parent; margins: 1 }
             values: root.values
@@ -49,7 +50,7 @@ Panel {
             x: Math.min(area.startX, area.currentX)
             width: Math.abs(area.currentX - area.startX)
             height: parent.height
-            color: Qt.rgba(1, 1, 1, 0.08)
+            color: theme.selected
             border.color: theme.accent
         }
         // Where the pointer is, on every graph at once.
@@ -58,7 +59,7 @@ Panel {
             x: root.count > 1 ? root.hoverIndex / (root.count - 1) * (parent.width - 2) : 0
             width: 1
             height: parent.height
-            color: Qt.rgba(1, 1, 1, 0.45)
+            color: S.tint(theme.text, 0.45)
         }
         PlainText {
             visible: root.hoverIndex >= 0 && root.line2Label !== "" && root.values2.length > root.hoverIndex

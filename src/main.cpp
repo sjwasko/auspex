@@ -179,6 +179,9 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
+    // AUSPEX_THEME=light or dark, for screenshots; not saved.
+    if (qEnvironmentVariableIsSet("AUSPEX_THEME"))
+        theme.setMode(qEnvironmentVariable("AUSPEX_THEME"), false);
     // Hosts typed on the command line are a one-off; only a dashboard that
     // came from the hosts file saves additions back to it.
     const QString hostsFile = QDir::homePath() + "/.config/auspex/hosts";

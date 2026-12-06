@@ -51,3 +51,11 @@ function clock(s) {
     function two(n) { return n < 10 ? "0" + n : "" + n }
     return Math.floor(s / 86400) + ":" + two(Math.floor(s % 86400 / 3600)) + ":" + two(Math.floor(s % 3600 / 60)) + ":" + two(s % 60)
 }
+
+// Times shown to people: local, 12-hour. "3:04:05 PM" today, else
+// "Dec 5, 3:04 PM". t is ms since the epoch (or a Date).
+function when(t) {
+    if (missing(t)) return "—"
+    var d = new Date(t), now = new Date()
+    return d.toDateString() === now.toDateString() ? Qt.formatTime(d, "h:mm:ss AP") : Qt.formatDateTime(d, "MMM d, h:mm AP")
+}

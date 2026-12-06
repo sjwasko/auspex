@@ -18,8 +18,8 @@ Rectangle {
     readonly property var watts: cpu.core_w ? cpu.core_w[core.id] : null
     readonly property var active: cpu.core_c0 ? cpu.core_c0[core.id] : null
 
-    color: S.panelRaised
-    border.color: S.border
+    color: theme.panelRaised
+    border.color: theme.border
     radius: Math.min(6, theme.radius)
     implicitHeight: 128
 
@@ -30,9 +30,9 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            PlainText { text: qsTr("Core %1").arg(card.core.id); color: S.text; font.pixelSize: 12; font.weight: Font.DemiBold }
+            PlainText { text: qsTr("Core %1").arg(card.core.id); color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold }
             Item { Layout.fillWidth: true }
-            PlainText { text: F.mhz(card.mhz); color: S.cpu; font.pixelSize: 12; font.weight: Font.DemiBold }
+            PlainText { text: F.mhz(card.mhz); color: theme.cpu; font.pixelSize: 12; font.weight: Font.DemiBold }
         }
 
         Repeater {
@@ -43,22 +43,23 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 6
-                PlainText { text: "T" + modelData; color: S.faint; font.pixelSize: 10; Layout.preferredWidth: 22 }
+                PlainText { text: "T" + modelData; color: theme.faint; font.pixelSize: 10; Layout.preferredWidth: 22 }
                 Graph {
+                    gridColor: theme.grid
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     capacity: 60
                     gridColumns: 6
                     offset: card.offset
-                    frameColor: S.frame
+                    frameColor: theme.frame
                     values: card.threadHistory && card.threadHistory[modelData] ? card.threadHistory[modelData] : []
                     values2: card.kernelHistory && card.kernelHistory[modelData] ? card.kernelHistory[modelData] : []
-                    color: S.cpu
-                    color2: S.kernel
+                    color: theme.cpu
+                    color2: theme.kernel
                 }
                 PlainText {
                     text: F.pct(util)
-                    color: S.text; font.pixelSize: 11
+                    color: theme.text; font.pixelSize: 11
                     horizontalAlignment: Text.AlignRight
                     Layout.preferredWidth: 34
                 }
@@ -68,19 +69,19 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            PlainText { text: F.watts(card.watts); color: S.dim; font.pixelSize: 11; Layout.preferredWidth: 46 }
+            PlainText { text: F.watts(card.watts); color: theme.dim; font.pixelSize: 11; Layout.preferredWidth: 46 }
             // C0 is the share of time the core was awake and executing.
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 4
-                radius: 2
-                color: S.track
+                radius: Math.min(2, theme.radius)
+                color: theme.track
                 Rectangle {
                     width: parent.width * Math.min(1, (card.active || 0) / 100)
-                    height: parent.height; radius: 2; color: S.cpu
+                    height: parent.height; radius: Math.min(2, theme.radius); color: theme.cpu
                 }
             }
-            PlainText { text: card.active === null || card.active === undefined ? "" : qsTr("C0 %1").arg(F.pct(card.active)); color: S.faint; font.pixelSize: 10 }
+            PlainText { text: card.active === null || card.active === undefined ? "" : qsTr("C0 %1").arg(F.pct(card.active)); color: theme.faint; font.pixelSize: 10 }
         }
     }
 }
