@@ -9,5 +9,12 @@ qmake6 "$ROOT/tests/auspex_tests.pro"
 make -j"$(nproc)"
 QT_QPA_PLATFORM=offscreen ./auspex_tests
 
+# The AI diagnoser has its own binary (QtNetwork, a fake endpoint, no app).
+mkdir -p "$ROOT/build/diagnoser-tests"
+cd "$ROOT/build/diagnoser-tests"
+qmake6 "$ROOT/tests/diagnoser_tests.pro"
+make -j"$(nproc)"
+QT_QPA_PLATFORM=offscreen ./diagnoser_tests
+
 # The agent is plain Python; make sure it still compiles.
 python3 -m py_compile "$ROOT/src/agent/auspex-agent.py"

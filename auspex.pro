@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 sql
+QT += core gui qml quick quickcontrols2 sql network
 
 CONFIG += c++17 release
 TARGET = auspex
@@ -17,6 +17,7 @@ DEFINES += AUSPEX_VERSION=\\\"$$VERSION\\\"
 
 HEADERS += \
     src/backend.h \
+    src/diagnoser.h \
     src/graphitem.h \
     src/historystore.h \
     src/hostconnection.h \
@@ -26,6 +27,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/diagnoser.cpp \
     src/graphitem.cpp \
     src/historystore.cpp \
     src/hostconnection.cpp \
