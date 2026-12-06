@@ -8,6 +8,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <cmath>
+
 // One watched machine. Starts the bundled agent there over SSH (or locally
 // for "localhost"), reads its JSON lines, and keeps a short history of the
 // numbers the graphs draw. Reconnects on its own with a growing delay.
@@ -39,6 +41,14 @@ class HostConnection : public QObject {
     Q_PROPERTY(bool elevated READ elevated NOTIFY elevationChanged)
     Q_PROPERTY(bool elevating READ elevating NOTIFY elevationChanged)
     Q_PROPERTY(QString elevationError READ elevationError NOTIFY elevationChanged)
+    // Alert episodes: one per reason, from the first sample that shows it to
+    // QuietMs after the last. A reason that comes back within that time adds
+    // a burst instead of a new episode, so a limit flickering on and off every
+    // second is one episode. Maps as described in BRIEF.md (Episode map).
+    // activeEpisodes changes when an episode opens, closes or adds a burst;
+    // its peaks refresh at most every PeakRefreshMs.
+    Q_PROPERTY(QVariantList activeEpisodes READ activeEpisodes NOTIFY activeEpisodesChanged)
+    Q_PROPERTY(QVariantList recentEpisodes READ recentEpisodes NOTIFY recentEpisodesChanged)
 
 public:
     static constexpr int HistoryLength = 120;
@@ -48,6 +58,9 @@ public:
     static constexpr int MaxString = 256;
     static constexpr int MaxList = 1024;
     static constexpr int MaxThreads = 1024;
+    static constexpr qint64 QuietMs = 10000;
+    static constexpr qint64 PeakRefreshMs = 5000;
+    static constexpr int MaxRecentEpisodes = 200;
     // Strings trimmed to MaxString with control characters removed, lists to
     // MaxList; applied to everything the agent sends before it's used.
     static QVariant sanitized(const QVariant &value, int depth = 0);
@@ -73,6 +86,8 @@ public:
     QVariantList throttleHistory() const;
     QVariantList threadKernelHistory() const;
     int sampleCount() const { return m_sampleCount; }
+    QVariantList activeEpisodes() const;
+    QVariantList recentEpisodes() const { return m_recent; }
 
     // The program and arguments that start the agent for a host.
     static QStringList command(const QString &host, QString *program);
@@ -94,8 +109,9 @@ public:
     static bool isLocal(const QString &host);
     static QByteArray agentScript();
 
-    // Public so tests can feed lines without a process.
-    void handleLine(const QByteArray &line);
+    // Public so tests can feed lines without a process; `now` (ms since the
+    // epoch) defaults to the clock.
+    void handleLine(const QByteArray &line, qint64 now = -1);
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
@@ -109,9 +125,34 @@ signals:
     // Every sample as it arrives, paused or not, for the history store.
     void sampleReceived(const QVariantMap &sample);
     void elevationChanged();
+    void activeEpisodesChanged();
+    void recentEpisodesChanged();
+    // Once per episode, when it ends.
+    void episodeClosed(const QVariantMap &episode);
 
 private:
-    void setStatus(const QString &status, const QString &error = {});
+    friend class AuspexTests;
+    struct Episode {
+        QString kind, category, severity, reason, top, lastTop;
+        qint64 start = 0, lastSeen = 0;
+        int bursts = 1;
+        bool quiet = false;  // not seen since lastSeen
+        double value = qQNaN(), peakCpuTemp = qQNaN(), peakGpuTemp = qQNaN(), peakWatts = qQNaN();
+    };
+    struct Condition {
+        QString kind, category, severity, reason;
+        double value;
+    };
+    QVariantMap episodeMap(const Episode &e, bool active) const;
+    // Opens, extends and closes episodes from one sample (or none: a status
+    // change) at `now`, ms since the epoch.
+    void updateEpisodes(const QVariantMap *sample, qint64 now);
+    void closeEpisodes(bool keepLink);
+    void finish(Episode e);
+    QList<Condition> conditions(const QVariantMap &sample) const;
+    bool hasEpisode(const QString &kind, const QString &reason) const;
+
+    void setStatus(const QString &status, const QString &error = {}, qint64 now = -1);
     void readOutput();
     void processEnded();
     void checkStale();
@@ -141,4 +182,9 @@ private:
     QList<QList<double>> m_threads, m_threadsKernel;
     int m_sampleCount = 0;
     QList<QVariant> m_throttles;
+    QList<Episode> m_active;
+    QVariantList m_recent;
+    bool m_linkDown = false;
+    qint64 m_peaksShown = 0;
+    bool m_peaksDirty = false;
 };

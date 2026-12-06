@@ -873,6 +873,29 @@ def root_disk():
 
 VIRTUAL_NET = re.compile(r"^(lo|docker\d*|br-.*|veth.*|virbr.*|vnet.*|cni.*|flannel.*|podman.*)$")
 VIRTUAL_DISK = re.compile(r"^(loop|ram|zram|sr|fd)\d*")
+INTERPRETER = re.compile(r"^(python|pypy|node|nodejs|bun|deno|ruby|perl|php|lua|luajit|julia|Rscript|bash|sh|dash|zsh|ksh)[0-9.]*$")
+CPU_THROTTLE = ["/sys/devices/system/cpu/cpu0/thermal_throttle/%s_throttle_count" % k for k in ("package", "core")]
+
+
+def proc_cmd_tag(pid):
+    """What an interpreter is running: the script's base name ("train.py"),
+    "-m module" or "-c". Only that, never the rest of the command line, which
+    can hold paths, tokens or passwords. "" for anything else."""
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            parts = [x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x]
+    except OSError:
+        return ""
+    if len(parts) < 2 or not INTERPRETER.match(os.path.basename(parts[0])):
+        return ""
+    for i, a in enumerate(parts[1:], 1):
+        if a == "-c":
+            return "-c"
+        if a == "-m":
+            return ("-m " + parts[i + 1])[:64] if i + 1 < len(parts) else ""
+        if not a.startswith("-"):
+            return os.path.basename(a)[:64]
+    return ""
 
 
 # ---------------------------------------------------------------- sampling
@@ -907,6 +930,8 @@ class Agent:
         self.cores = physical_cores(self.groups)
         self.prev = {}
         self.prev_time = None
+        # Intel CPUs count each time they slow down for heat.
+        self.cpu_throttle = [f for f in CPU_THROTTLE if os.path.exists(f)]
 
     def hello(self):
         model = cpu_model()
@@ -1357,6 +1382,9 @@ class Agent:
         result = sorted(chosen.values(), key=lambda p: (-(p["gpu"] or 0), -p["cpu"]))[:25]
         for p in result:
             p.pop("_start", None)
+            tag = proc_cmd_tag(p["pid"])
+            if tag:
+                p["cmd"] = tag
         return result, len(procs)
 
     @staticmethod
@@ -1395,6 +1423,10 @@ class Agent:
                 if len(compute) == 1 and gpu.get("busy") is not None:
                     compute[0]["gpu"] = max(compute[0]["gpu"] or 0, gpu["busy"])
                     compute[0]["gpu_estimated"] = True
+        if self.cpu_throttle:
+            rose = self.delta(("cpu_throttle",), sum(read_int(f) or 0 for f in self.cpu_throttle))
+            if rose and rose > 0:
+                throttling = [t for t in throttling or [] if t != "Thermal (CPU)"] + ["Thermal (CPU)"]
         return {
             "type": "sample",
             "time": time.time(),

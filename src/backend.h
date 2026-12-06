@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QStringList>
+#include <QVariantList>
 
 class HistoryStore;
 class HostConnection;
@@ -15,8 +16,13 @@ class Backend : public QObject {
     Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentChanged)
     Q_PROPERTY(QObject *current READ current NOTIFY currentChanged)
     Q_PROPERTY(bool saves READ saves CONSTANT)
+    // Every host's alert episodes, active ones first, then the rest newest
+    // first (at most MaxEpisodes), and how many are active.
+    Q_PROPERTY(QVariantList episodes READ episodes NOTIFY episodesChanged)
+    Q_PROPERTY(int activeCount READ activeCount NOTIFY episodesChanged)
 
 public:
+    static constexpr int MaxEpisodes = 300;
     // configFile empty: nothing is saved.
     explicit Backend(const QStringList &hosts, const QString &configFile = {}, QObject *parent = nullptr);
 
@@ -26,6 +32,8 @@ public:
     QObject *current() const { return m_hosts.value(m_current); }
     bool saves() const { return !m_configFile.isEmpty(); }
     QStringList hostNames() const;
+    QVariantList episodes() const;
+    int activeCount() const;
 
     // Hands every host's samples, present and future, to the store.
     void setHistory(HistoryStore *store);
@@ -44,10 +52,12 @@ public:
 signals:
     void hostsChanged();
     void currentChanged();
+    void episodesChanged();
 
 private:
     void save() const;
     void watch(HostConnection *host);
+    void adopt(HostConnection *host);
     HistoryStore *m_history = nullptr;
 
     QList<QObject *> m_hosts;

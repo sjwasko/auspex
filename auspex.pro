@@ -20,6 +20,7 @@ HEADERS += \
     src/graphitem.h \
     src/historystore.h \
     src/hostconnection.h \
+    src/throttle.h \
     src/theme.h \
     src/translator.h
 

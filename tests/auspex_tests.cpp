@@ -10,6 +10,8 @@
 #include <QtTest>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QSqlError>
+#include <QSignalSpy>
 
 #include "backend.h"
 #include "historystore.h"
@@ -18,6 +20,7 @@
 #include <QJsonDocument>
 #include "theme.h"
 #include "translator.h"
+#include "throttle.h"
 
 class AuspexTests : public QObject {
     Q_OBJECT
@@ -417,6 +420,344 @@ private slots:
         db.close();
         db = QSqlDatabase();
         QSqlDatabase::removeDatabase("check");
+    }
+
+    // A file made by auspex 0.0.2 (schema 0), built here exactly as that
+    // version creates it, gains the new columns and tables in place.
+    void historyMigratesAnOldFile()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        const QString metrics = "busy REAL, mhz REAL, temp REAL, power REAL, gfx_power REAL, mem_gib REAL, bandwidth REAL, "
+                                "dram_gbs REAL, media REAL, enc REAL, dec REAL, cpu REAL, throttled REAL, held REAL";
+        const QString peaks = "busy_max REAL, temp_max REAL, power_max REAL, bandwidth_max REAL";
+        // 0.0.2's own INSERT, which names its columns.
+        const QString oldInsert = "INSERT OR REPLACE INTO s1 (gpu, t, busy, mhz, temp, power, gfx_power, mem_gib, bandwidth, "
+                                  "dram_gbs, media, enc, dec, cpu, throttled, held, top_proc, top_gpu) "
+                                  "VALUES (1, %1, 50, 1000, 60, 100, 50, 2, 10, 1, 0, 0, 0, 10, 0, 0, 'old-proc', 1)";
+        const qint64 now = QDateTime::currentSecsSinceEpoch() / 600 * 600;
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "old");
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("PRAGMA journal_mode=WAL"));
+            QVERIFY(q.exec("CREATE TABLE IF NOT EXISTS gpus (id INTEGER PRIMARY KEY, host TEXT NOT NULL, key TEXT NOT NULL, "
+                           "name TEXT, vendor TEXT, UNIQUE(host, key))"));
+            QVERIFY(q.exec("CREATE TABLE IF NOT EXISTS s1 (gpu INTEGER, t INTEGER, " + metrics +
+                           ", top_proc TEXT, top_gpu REAL, PRIMARY KEY (gpu, t)) WITHOUT ROWID"));
+            for (const char *table : {"m1", "m10"})
+                QVERIFY(q.exec(QString("CREATE TABLE IF NOT EXISTS %1 (gpu INTEGER, t INTEGER, %2, %3, n INTEGER, top_proc TEXT, "
+                                       "PRIMARY KEY (gpu, t)) WITHOUT ROWID").arg(table, metrics, peaks)));
+            QVERIFY(q.exec("INSERT INTO gpus (id, host, key, name, vendor) VALUES (1, 'hostA', 'amd:0', 'Radeon', 'amd')"));
+            QVERIFY(q.exec(oldInsert.arg(now - 100)));
+        }
+        QSqlDatabase::removeDatabase("old");
+
+        auto columns = [](QSqlDatabase &db, const QString &table) {
+            QStringList names;
+            QSqlQuery q(db);
+            q.exec("PRAGMA table_info(" + table + ")");
+            while (q.next())
+                names << q.value(1).toString();
+            return names;
+        };
+        {
+            HistoryStore store(dir.path());
+            QVERIFY(store.isOpen());
+            QVERIFY(store.recording());
+            QVERIFY2(store.error().isEmpty(), qPrintable(store.error()));
+            const QVariantMap hello{{"gpu", QVariantMap{{"vendor", "amd"}, {"name", "Radeon"}}}};
+            store.record("hostA", hello, {{"gpu", QVariantMap{{"busy", 70.0}}}, {"cpu", QVariantMap{{"temp_c", 81.5}}},
+                                          {"throttling", QVariantList{"Thermal (CPU)"}}}, now - 50);
+            store.flush(now);
+            const QVariantMap s = store.summary(store.gpuFor("hostA"), now - 200, now);
+            QCOMPARE(s.value("seconds").toInt(), 2);
+            QCOMPARE(s.value("cpu_temp_max").toDouble(), 81.5);
+            QCOMPARE(s.value("thermal_seconds").toDouble(), 1.0);
+        }
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "check");
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("PRAGMA user_version") && q.next());
+            QCOMPARE(q.value(0).toInt(), HistoryStore::SchemaVersion);
+            for (const char *c : {"cpu_temp", "thermal", "throttle_mask"})
+                QVERIFY(columns(db, "s1").contains(c));
+            for (const char *table : {"m1", "m10"})
+                for (const char *c : {"cpu_temp", "thermal", "cpu_temp_max", "throttle_mask"})
+                    QVERIFY(columns(db, table).contains(c));
+            for (const char *table : {"thr_m1", "thr_m10", "episodes", "reports"})
+                QVERIFY2(!columns(db, table).isEmpty(), table);
+            // The old row is intact; the new one has the new columns.
+            QVERIFY(q.exec(QString("SELECT top_proc, busy, throttle_mask FROM s1 WHERE t = %1").arg(now - 100)) && q.next());
+            QCOMPARE(q.value(0).toString(), QString("old-proc"));
+            QCOMPARE(q.value(1).toDouble(), 50.0);
+            QVERIFY(q.value(2).isNull());
+            QVERIFY(q.exec(QString("SELECT cpu_temp, throttle_mask FROM s1 WHERE t = %1").arg(now - 50)) && q.next());
+            QCOMPARE(q.value(0).toDouble(), 81.5);
+            QCOMPARE(q.value(1).toLongLong(), qint64(1) << Throttle::bit("Thermal (CPU)"));
+            // 0.0.2 can still write to the migrated file.
+            QVERIFY2(q.exec(oldInsert.arg(now - 10)), qPrintable(q.lastError().text()));
+        }
+        QSqlDatabase::removeDatabase("check");
+        // Opening it again changes nothing.
+        HistoryStore again(dir.path());
+        QVERIFY(again.error().isEmpty());
+        QCOMPARE(again.summary(again.gpuFor("hostA"), now - 200, now).value("seconds").toInt(), 3);
+    }
+
+    void throttleBitsAreStable()
+    {
+        QCOMPARE(Throttle::bit("PROCHOT"), 0);
+        QCOMPARE(Throttle::bit("Power (fast)"), 2);
+        QCOMPARE(Throttle::bit("made up"), Throttle::OtherBit);
+        QCOMPARE(Throttle::label(Throttle::OtherBit), QString("Other"));
+        QCOMPARE(Throttle::reasons(Throttle::mask({"Thermal (GPU)", "Power (fast)"})), QStringList({"Power (fast)", "Thermal (GPU)"}));
+        QVERIFY(Throttle::thermal("Thermal pressure") && Throttle::thermal("PROCHOT") && !Throttle::thermal("Power brake"));
+    }
+
+    void throttleReasonsRollUp()
+    {
+        QTemporaryDir dir;
+        const qint64 now = QDateTime::currentSecsSinceEpoch() / 600 * 600;
+        const QVariantMap hello{{"gpu", QVariantMap{{"vendor", "amd"}, {"name", "gpu"}}}};
+        HistoryStore store(dir.path());
+        // Ten minutes: each minute 30 s of Power (fast), 6 s of which also
+        // Thermal (GPU), and 3 s of a reason no table knows.
+        for (qint64 t = now - 600; t < now; ++t) {
+            QVariantList reasons;
+            if (t % 60 < 30)
+                reasons << "Power (fast)";
+            if (t % 60 < 6)
+                reasons << "Thermal (GPU)";
+            if (t % 60 >= 50 && t % 60 < 53)
+                reasons << "Something new";
+            store.record("hostA", hello, {{"gpu", QVariantMap{{"busy", 50.0}}}, {"throttling", reasons}}, t);
+        }
+        store.flush(now);
+        const int id = store.gpuFor("hostA");
+        auto check = [](const QVariantMap &s) {
+            const QVariantList by = s.value("throttled_by_reason").toList();
+            QCOMPARE(by.size(), 3);
+            QCOMPARE(by.at(0).toMap().value("reason").toString(), QString("Power (fast)"));
+            QCOMPARE(by.at(0).toMap().value("seconds").toDouble(), 300.0);
+            QCOMPARE(by.at(1).toMap().value("reason").toString(), QString("Thermal (GPU)"));
+            QCOMPARE(by.at(1).toMap().value("seconds").toDouble(), 60.0);
+            QCOMPARE(by.at(2).toMap().value("reason").toString(), QString("Other"));
+            QCOMPARE(by.at(2).toMap().value("seconds").toDouble(), 30.0);
+            QCOMPARE(s.value("thermal_seconds").toDouble(), 60.0);
+            QCOMPARE(s.value("throttled_s").toDouble(), 330.0);
+        };
+        // From the seconds, then (a range past a day ago) from the minutes.
+        const QVariantMap raw = store.summary(id, now - 600, now);
+        QCOMPARE(raw.value("tier").toString(), QString("s1"));
+        check(raw);
+        const QVariantMap minutes = store.summary(id, now - 2 * 86400, now);
+        QCOMPARE(minutes.value("tier").toString(), QString("m1"));
+        check(minutes);
+        const QVariantMap tens = store.summary(id, now - 60 * 86400, now);
+        QCOMPARE(tens.value("tier").toString(), QString("m10"));
+        check(tens);
+        // Each minute's mask holds every reason seen in it.
+        const qint64 all = Throttle::mask({"Power (fast)", "Thermal (GPU)", "Something new"});
+        const QVariantMap q = store.query(id, now - 600, now, 10);
+        QCOMPARE(qint64(q.value("series").toMap().value("throttle_mask").toList().at(0).toDouble()), all);
+        QCOMPARE(store.throttleReasons(double(all)).size(), 3);
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "thr");
+        db.setDatabaseName(store.path());
+        QVERIFY(db.open());
+        {
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec("SELECT count(*), min(throttle_mask), max(throttle_mask) FROM m1") && sql.next());
+            QCOMPARE(sql.value(0).toInt(), 10);
+            QCOMPARE(sql.value(1).toLongLong(), all);
+            QCOMPARE(sql.value(2).toLongLong(), all);
+            QVERIFY(sql.exec(QString("SELECT count(*), sum(seconds) FROM thr_m1 WHERE bit = %1").arg(Throttle::bit("Power (fast)"))) && sql.next());
+            QCOMPARE(sql.value(0).toInt(), 10);
+            QCOMPARE(sql.value(1).toInt(), 300);
+        }
+        db.close();
+        db = QSqlDatabase();
+        QSqlDatabase::removeDatabase("thr");
+    }
+
+    void episodesAndReportsRoundTrip()
+    {
+        QTemporaryDir dir;
+        HistoryStore store(dir.path());
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QVariantMap episode{{"key", QString("hostA|throttle|Power (fast)|%1").arg(now - 100)}, {"host", "hostA"},
+                                  {"kind", "throttle"}, {"category", "power"}, {"severity", "info"},
+                                  {"reason", "Power (fast)"}, {"start", double(now - 100) * 1000}, {"end", double(now - 40) * 1000},
+                                  {"active", false}, {"bursts", 12}, {"peakWatts", 96.5}, {"top", "python3 (train.py)"}};
+        store.recordEpisode(episode);
+        // Only the store holding the lock writes.
+        HistoryStore reader(dir.path());
+        reader.recordEpisode(QVariantMap{{"key", "hostB|x|y|1"}, {"host", "hostB"}, {"start", double(now) * 1000}, {"end", double(now) * 1000}});
+        reader.flush(now);
+        store.flush(now);
+        QCOMPARE(store.episodes("", now - 3600, now), QVariantList({episode}));
+        QCOMPARE(store.episodes("hostA", now - 50, now - 45).size(), 1);
+        QVERIFY(store.episodes("hostB", now - 3600, now).isEmpty());
+        QVERIFY(store.episodes("", now - 30, now).isEmpty());
+
+        QCOMPARE(store.report("nope"), QString());
+        for (int i = 0; i < HistoryStore::ReportKeep + 5; ++i)
+            store.saveReport(QString("k%1").arg(i), QString("{\"n\":%1}").arg(i));
+        QCOMPARE(store.report("k204"), QString("{\"n\":204}"));
+        QCOMPARE(store.report("k0"), QString());
+        QCOMPARE(store.report("k5"), QString("{\"n\":5}"));
+    }
+
+    // Power (fast) flickering on and off every second for a minute is one
+    // episode with many bursts, over 10 s after the last.
+    void flickerIsOneEpisode()
+    {
+        HostConnection host("hostA");
+        QSignalSpy changed(&host, &HostConnection::activeEpisodesChanged);
+        QSignalSpy closed(&host, &HostConnection::episodeClosed);
+        const qint64 t0 = 1700000000000;
+        auto sample = [&](qint64 s, bool on) {
+            const QVariantMap m{{"type", "sample"}, {"cpu", QVariantMap{{"util", 1}}},
+                                {"throttling", on ? QVariantList{"Power (fast)"} : QVariantList{}},
+                                {"processes", QVariantList{QVariantMap{{"name", "python3"}, {"cmd", "train.py"}, {"gpu", 90}}}}};
+            host.handleLine(QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Compact), t0 + s * 1000);
+        };
+        for (int s = 0; s < 60; ++s)
+            sample(s, s % 2 == 0);
+        QCOMPARE(host.activeEpisodes().size(), 1);
+        QCOMPARE(host.activeEpisodes().at(0).toMap().value("bursts").toInt(), 30);
+        for (int s = 60; s < 68; ++s)
+            sample(s, false);
+        QCOMPARE(host.activeEpisodes().size(), 1);
+        QCOMPARE(closed.size(), 0);
+        sample(68, false);
+        QVERIFY(host.activeEpisodes().isEmpty());
+        QCOMPARE(closed.size(), 1);
+        const QVariantMap e = closed.at(0).at(0).toMap();
+        QCOMPARE(e.value("key").toString(), QString("hostA|throttle|Power (fast)|%1").arg(t0 / 1000));
+        QCOMPARE(e.value("bursts").toInt(), 30);
+        QCOMPARE(e.value("start").toDouble(), double(t0));
+        QCOMPARE(e.value("end").toDouble(), double(t0 + 58000));
+        QCOMPARE(e.value("category").toString(), QString("power"));
+        QCOMPARE(e.value("severity").toString(), QString("info"));
+        QCOMPARE(e.value("top").toString(), QString("python3 (train.py)"));
+        QCOMPARE(e.value("active").toBool(), false);
+        // Open, 29 more bursts, close: not once a second.
+        QCOMPARE(changed.size(), 31);
+        QCOMPARE(host.recentEpisodes(), QVariantList({e}));
+        for (int s = 100; s < 112; ++s)
+            sample(s, false);
+        QCOMPARE(closed.size(), 1);
+    }
+
+    void peaksDoNotChurnTheList()
+    {
+        HostConnection host("hostA");
+        QSignalSpy changed(&host, &HostConnection::activeEpisodesChanged);
+        const qint64 t0 = 1700000000000;
+        for (int s = 0; s < 20; ++s) {
+            const QVariantMap m{{"type", "sample"}, {"throttling", QVariantList{"Thermal (GPU)"}},
+                                {"gpu", QVariantMap{{"temp_c", 80 + s}, {"power_w", 100 + s}}}};
+            host.handleLine(QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Compact), t0 + s * 1000);
+        }
+        QVERIFY2(changed.size() <= 5, qPrintable(QString::number(changed.size())));
+        const QVariantMap e = host.activeEpisodes().at(0).toMap();
+        QCOMPARE(e.value("category").toString(), QString("thermal"));
+        QCOMPARE(e.value("severity").toString(), QString("critical"));
+        QCOMPARE(e.value("end").toDouble(), 0.0);
+        QVERIFY(e.value("peakGpuTemp").toDouble() >= 95);
+    }
+
+    void temperatureHasHysteresis()
+    {
+        HostConnection host("hostA");
+        QSignalSpy closed(&host, &HostConnection::episodeClosed);
+        const qint64 t0 = 1700000000000;
+        auto sample = [&](qint64 s, double c) {
+            const QVariantMap m{{"type", "sample"}, {"cpu", QVariantMap{{"temp_c", c}}}};
+            host.handleLine(QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Compact), t0 + s * 1000);
+        };
+        sample(0, 92);  // under 95 with nothing open: nothing
+        QVERIFY(host.activeEpisodes().isEmpty());
+        sample(1, 96);
+        for (int s = 2; s <= 6; ++s)
+            sample(s, 92);  // still hot enough to keep it open
+        for (int s = 7; s <= 15; ++s)
+            sample(s, 89);
+        QCOMPARE(host.activeEpisodes().size(), 1);
+        QCOMPARE(host.activeEpisodes().at(0).toMap().value("bursts").toInt(), 1);
+        sample(16, 89);
+        QCOMPARE(closed.size(), 1);
+        const QVariantMap e = closed.at(0).at(0).toMap();
+        QCOMPARE(e.value("kind").toString(), QString("temp"));
+        QCOMPARE(e.value("reason").toString(), QString("CPU"));
+        QCOMPARE(e.value("value").toDouble(), 96.0);
+        QCOMPARE(e.value("peakCpuTemp").toDouble(), 96.0);
+        QCOMPARE(e.value("end").toDouble(), double(t0 + 6000));
+    }
+
+    void linkEpisodeOnlyWhenALiveHostDrops()
+    {
+        HostConnection host("hostA");
+        QSignalSpy closed(&host, &HostConnection::episodeClosed);
+        const qint64 t0 = 1700000000000;
+        // A host that never came up is not an episode, however often it retries.
+        host.setStatus("connecting", {}, t0);
+        host.setStatus("error", "refused", t0 + 1000);
+        host.setStatus("connecting", {}, t0 + 3000);
+        QVERIFY(host.activeEpisodes().isEmpty());
+        host.handleLine(R"j({"type":"sample","throttling":["Power (slow)"]})j", t0 + 5000);
+        QCOMPARE(host.activeEpisodes().size(), 1);
+        // The drop ends the throttle episode and opens one for the link.
+        host.setStatus("stale", "No data", t0 + 11000);
+        QCOMPARE(closed.size(), 1);
+        QCOMPARE(closed.at(0).at(0).toMap().value("kind").toString(), QString("throttle"));
+        QCOMPARE(host.activeEpisodes().size(), 1);
+        QCOMPARE(host.activeEpisodes().at(0).toMap().value("kind").toString(), QString("link"));
+        host.setStatus("error", "closed", t0 + 20000);
+        host.setStatus("connecting", {}, t0 + 22000);
+        host.setStatus("error", "refused", t0 + 26000);
+        QCOMPARE(host.activeEpisodes().size(), 1);
+        host.handleLine(R"({"type":"sample"})", t0 + 40000);
+        for (int s = 41; s < 50; ++s)
+            host.handleLine(R"({"type":"sample"})", t0 + s * 1000);
+        QCOMPARE(closed.size(), 1);
+        host.handleLine(R"({"type":"sample"})", t0 + 50000);
+        QCOMPARE(closed.size(), 2);
+        const QVariantMap link = closed.at(1).at(0).toMap();
+        QCOMPARE(link.value("kind").toString(), QString("link"));
+        QCOMPARE(link.value("severity").toString(), QString("warn"));
+        QCOMPARE(link.value("start").toDouble(), double(t0 + 11000));
+        QCOMPARE(link.value("end").toDouble(), double(t0 + 40000));
+        QCOMPARE(link.value("bursts").toInt(), 1);
+    }
+
+    void backendGathersEpisodesAndSavesThem()
+    {
+        QTemporaryDir dir;
+        HistoryStore store(dir.path());
+        Backend backend({"hostA", "hostB"});
+        backend.setHistory(&store);
+        auto *a = static_cast<HostConnection *>(backend.hosts().at(0));
+        auto *b = static_cast<HostConnection *>(backend.hosts().at(1));
+        const qint64 t0 = QDateTime::currentMSecsSinceEpoch() - 60000;
+        a->handleLine(R"({"type":"sample","memory":{"swap_used":2147483648}})", t0);
+        b->handleLine(R"({"type":"sample","memory":{"total":100,"available":2}})", t0 + 1000);
+        QCOMPARE(backend.activeCount(), 2);
+        QCOMPARE(backend.episodes().at(0).toMap().value("host").toString(), QString("hostB"));
+        a->handleLine(R"({"type":"sample"})", t0 + 20000);
+        QCOMPARE(backend.activeCount(), 1);
+        const QVariantList all = backend.episodes();
+        QCOMPARE(all.size(), 2);
+        QCOMPARE(all.at(0).toMap().value("active").toBool(), true);
+        QCOMPARE(all.at(1).toMap().value("kind").toString(), QString("swap"));
+        store.flush();
+        const QVariantList saved = store.episodes("hostA", t0 / 1000 - 10, t0 / 1000 + 10);
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(saved.at(0).toMap().value("value").toDouble(), 2147483648.0);
     }
 
 private:

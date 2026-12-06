@@ -5,6 +5,6 @@ TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/backend.h ../src/historystore.h ../src/hostconnection.h ../src/theme.h ../src/translator.h
+HEADERS += ../src/backend.h ../src/historystore.h ../src/hostconnection.h ../src/throttle.h ../src/theme.h ../src/translator.h
 SOURCES += auspex_tests.cpp ../src/backend.cpp ../src/historystore.cpp ../src/hostconnection.cpp ../src/theme.cpp ../src/translator.cpp
 RESOURCES += ../src/resources.qrc

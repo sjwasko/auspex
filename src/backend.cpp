@@ -5,6 +5,8 @@
 
 #include <QDateTime>
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -14,7 +16,35 @@
 Backend::Backend(const QStringList &hosts, const QString &configFile, QObject *parent)
     : QObject(parent), m_configFile(configFile) {
     for (const QString &host : hosts)
-        m_hosts.append(new HostConnection(host, this));
+        adopt(new HostConnection(host, this));
+}
+
+void Backend::adopt(HostConnection *host) {
+    m_hosts.append(host);
+    connect(host, &HostConnection::activeEpisodesChanged, this, &Backend::episodesChanged);
+    connect(host, &HostConnection::recentEpisodesChanged, this, &Backend::episodesChanged);
+}
+
+QVariantList Backend::episodes() const {
+    QVariantList active, recent;
+    for (QObject *object : m_hosts) {
+        const auto *host = static_cast<HostConnection *>(object);
+        active += host->activeEpisodes();
+        recent += host->recentEpisodes();
+    }
+    auto newest = [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("start").toDouble() > b.toMap().value("start").toDouble();
+    };
+    std::sort(active.begin(), active.end(), newest);
+    std::sort(recent.begin(), recent.end(), newest);
+    return (active + recent).mid(0, MaxEpisodes);
+}
+
+int Backend::activeCount() const {
+    int n = 0;
+    for (QObject *host : m_hosts)
+        n += static_cast<HostConnection *>(host)->activeEpisodes().size();
+    return n;
 }
 
 void Backend::setCurrentIndex(int index) {
@@ -44,6 +74,7 @@ void Backend::watch(HostConnection *host) {
         // The viewer's clock, not the agent's: hosts can disagree.
         m_history->record(host->name(), host->hello(), sample, QDateTime::currentSecsSinceEpoch());
     });
+    connect(host, &HostConnection::episodeClosed, m_history, &HistoryStore::recordEpisode);
 }
 
 void Backend::startAll() {
@@ -71,9 +102,10 @@ QString Backend::addHost(const QString &raw) {
         return tr("%1 is already on the dashboard.").arg(name);
     }
     auto *host = new HostConnection(name, this);
-    m_hosts.append(host);
+    adopt(host);
     watch(host);
     emit hostsChanged();
+    emit episodesChanged();
     setCurrentIndex(m_hosts.size() - 1);
     if (m_started)
         host->start();
@@ -89,8 +121,10 @@ void Backend::removeHost(int index) {
     // Point at a host that still exists before QML drops the old one.
     if (m_current >= m_hosts.size() || m_current > index)
         m_current = qMax(0, m_current - 1);
+    host->disconnect(this);
     emit hostsChanged();
     emit currentChanged();
+    emit episodesChanged();
     host->deleteLater();
     save();
 }

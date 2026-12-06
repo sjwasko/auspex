@@ -1,9 +1,12 @@
 #include "hostconnection.h"
 
+#include "throttle.h"
+
 #include <QDateTime>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 
 #include <sys/resource.h>
 #ifdef Q_OS_LINUX
@@ -203,12 +206,236 @@ void HostConnection::setPaused(bool paused) {
     emit pausedChanged();
 }
 
-void HostConnection::setStatus(const QString &status, const QString &error) {
+void HostConnection::setStatus(const QString &status, const QString &error, qint64 now) {
     if (status == m_status && error == m_error)
         return;
+    if (now < 0)
+        now = QDateTime::currentMSecsSinceEpoch();
+    const bool wasLive = m_status == "live";
     m_status = status;
     m_error = error;
+    if (wasLive && status != "live") {
+        // No more samples: what they showed ends where they stopped. A live
+        // link that drops is an episode of its own; retries of a host that
+        // was already down are not.
+        closeEpisodes(true);
+        m_linkDown = status == "error" || status == "stale";
+    }
+    if (status == "idle") {
+        m_linkDown = false;
+        closeEpisodes(false);
+    }
+    if (status == "live" && m_linkDown) {
+        // Down until now; the episode ends once the link has stayed up.
+        m_linkDown = false;
+        for (Episode &e : m_active)
+            if (e.kind == "link")
+                e.lastSeen = now;
+    }
+    updateEpisodes(nullptr, now);
     emit statusChanged();
+}
+
+// The process doing the most GPU work, else the most CPU, with the script
+// an interpreter runs: "python3 (train.py)".
+static QString topProcess(const QVariantMap &sample) {
+    QVariantMap best;
+    double score = 0, cpu = -1;
+    QVariantMap busiest;
+    for (const QVariant &p : sample.value("processes").toList()) {
+        const QVariantMap proc = p.toMap();
+        const double s = proc.value("gpu").toDouble() * 1e12 + proc.value("gpu_mem").toDouble();
+        if (s > score) {
+            score = s;
+            best = proc;
+        }
+        if (proc.value("cpu").toDouble() > cpu) {
+            cpu = proc.value("cpu").toDouble();
+            busiest = proc;
+        }
+    }
+    if (best.isEmpty())
+        best = busiest;
+    const QString name = best.value("name").toString(), cmd = best.value("cmd").toString();
+    return cmd.isEmpty() ? name : QString("%1 (%2)").arg(name, cmd);
+}
+
+bool HostConnection::hasEpisode(const QString &kind, const QString &reason) const {
+    for (const Episode &e : m_active)
+        if (e.kind == kind && (kind == "link" || e.reason == reason))
+            return true;
+    return false;
+}
+
+// What in a sample is worth an alert: the same list the window showed
+// before 0.2, with its thresholds.
+QList<HostConnection::Condition> HostConnection::conditions(const QVariantMap &sample) const {
+    QList<Condition> out;
+    const QVariantMap cpu = sample.value("cpu").toMap(), gpu = sample.value("gpu").toMap(),
+                      memory = sample.value("memory").toMap();
+    for (const QVariant &t : sample.value("throttling").toList().mid(0, 16)) {
+        const QString label = t.toString();
+        if (label.isEmpty())
+            continue;
+        // Power limits under load are normal (Strix Halo hits them every
+        // second); heat is not.
+        const bool hot = Throttle::thermal(label);
+        out.append({"throttle", hot ? "thermal" : "power", hot ? "critical" : "info", label, qQNaN()});
+    }
+    // Heat warnings that don't slow anything down, like a Jetson's hot surface.
+    for (const QVariant &w : gpu.value("warnings").toList().mid(0, 16)) {
+        const QString text = w.toString();
+        const bool hot = text.contains("hot", Qt::CaseInsensitive) || Throttle::thermal(text);
+        if (!text.isEmpty())
+            out.append({"warning", hot ? "thermal" : "other", "warn", text, qQNaN()});
+    }
+    // 95 °C opens an episode; it lasts until the part is below 90 °C.
+    auto temp = [&](const QString &which, const QVariant &v) {
+        const double c = v.isNull() ? qQNaN() : v.toDouble();
+        if (c >= 95 || (c >= 90 && hasEpisode("temp", which)))
+            out.append({"temp", "thermal", "critical", which, c});
+    };
+    temp("CPU", cpu.value("temp_c"));
+    temp("GPU", gpu.value("temp_c"));
+    const double gttTotal = memory.value("gtt_total").toDouble(), total = memory.value("total").toDouble();
+    if (gttTotal > 0 && memory.value("gtt_used").toDouble() / gttTotal > 0.9)
+        out.append({"gpumem", "memory", "warn", "GTT", memory.value("gtt_used").toDouble() / gttTotal});
+    if (total > 0 && !memory.value("available").isNull() && memory.value("available").toDouble() / total < 0.05)
+        out.append({"memory", "memory", "critical", "RAM", memory.value("available").toDouble() / total});
+    if (memory.value("swap_used").toDouble() > 1073741824.0)
+        out.append({"swap", "memory", "warn", "Swap", memory.value("swap_used").toDouble()});
+    return out;
+}
+
+QVariantMap HostConnection::episodeMap(const Episode &e, bool active) const {
+    QVariantMap m{{"key", QString("%1|%2|%3|%4").arg(m_name, e.kind, e.reason).arg(e.start / 1000)},
+                  {"host", m_name}, {"kind", e.kind}, {"category", e.category}, {"severity", e.severity},
+                  {"reason", e.reason}, {"start", double(e.start)}, {"end", active ? 0.0 : double(e.lastSeen)},
+                  {"active", active}, {"bursts", e.bursts}, {"top", e.top}};
+    for (auto [key, v] : {std::pair<const char *, double>{"value", e.value}, {"peakCpuTemp", e.peakCpuTemp},
+                          {"peakGpuTemp", e.peakGpuTemp}, {"peakWatts", e.peakWatts}})
+        if (!std::isnan(v))
+            m.insert(key, v);
+    return m;
+}
+
+QVariantList HostConnection::activeEpisodes() const {
+    QVariantList list;
+    for (int i = m_active.size() - 1; i >= 0; --i)
+        list.append(episodeMap(m_active.at(i), true));
+    return list;
+}
+
+void HostConnection::updateEpisodes(const QVariantMap *sample, qint64 now) {
+    QList<Condition> seen = sample ? conditions(*sample) : QList<Condition>();
+    if (m_linkDown)
+        seen.append({"link", "link", "warn", m_error, qQNaN()});
+    const QString top = sample ? topProcess(*sample) : QString();
+    bool changed = false;
+    QSet<int> touched;
+    for (const Condition &c : std::as_const(seen)) {
+        int i = 0;
+        while (i < m_active.size() && !(m_active.at(i).kind == c.kind && (c.kind == "link" || m_active.at(i).reason == c.reason)))
+            ++i;
+        if (i == m_active.size()) {
+            Episode e;
+            e.kind = c.kind;
+            e.category = c.category;
+            e.severity = c.severity;
+            e.reason = c.reason;
+            e.value = c.value;
+            e.top = e.lastTop = top;
+            e.start = e.lastSeen = now;
+            m_active.append(e);
+            changed = true;
+        } else {
+            Episode &e = m_active[i];
+            if (e.quiet) {
+                ++e.bursts;
+                e.quiet = false;
+                changed = true;
+            }
+            e.lastSeen = now;
+            if (!top.isEmpty())
+                e.lastTop = top;
+            // The worst value: least memory left, else the highest.
+            const double worse = std::isnan(e.value) ? c.value : c.kind == "memory" ? qMin(e.value, c.value) : qMax(e.value, c.value);
+            if (!std::isnan(worse) && worse != e.value) {
+                e.value = worse;
+                m_peaksDirty = true;
+            }
+        }
+        touched.insert(i);
+    }
+    if (sample) {
+        const QVariantMap cpu = sample->value("cpu").toMap(), gpu = sample->value("gpu").toMap();
+        auto number = [](const QVariant &v) { return v.isNull() || !v.isValid() ? qQNaN() : v.toDouble(); };
+        const double cpuTemp = number(cpu.value("temp_c")), gpuTemp = number(gpu.value("temp_c")),
+                     watts = gpu.value("power_w").isNull() || !gpu.contains("power_w") ? number(gpu.value("socket_w")) : number(gpu.value("power_w"));
+        auto raise = [this](double &peak, double v) {
+            if (!std::isnan(v) && (std::isnan(peak) || v > peak)) {
+                peak = v;
+                m_peaksDirty = true;
+            }
+        };
+        for (Episode &e : m_active) {
+            raise(e.peakCpuTemp, cpuTemp);
+            raise(e.peakGpuTemp, gpuTemp);
+            raise(e.peakWatts, watts);
+        }
+    }
+    // Quiet for QuietMs: the episode is over. Built into a new list rather
+    // than erased from the one being walked.
+    QList<Episode> keep;
+    for (int i = 0; i < m_active.size(); ++i) {
+        Episode e = m_active.at(i);
+        if (!touched.contains(i)) {
+            e.quiet = true;
+            if (now - e.lastSeen >= QuietMs) {
+                finish(e);
+                changed = true;
+                continue;
+            }
+        }
+        keep.append(e);
+    }
+    m_active = keep;
+    if (changed)
+        emit recentEpisodesChanged();
+    // Live peaks alone refresh the list now and then, not every second.
+    if (changed || (m_peaksDirty && now - m_peaksShown >= PeakRefreshMs)) {
+        m_peaksShown = now;
+        m_peaksDirty = false;
+        emit activeEpisodesChanged();
+    }
+}
+
+// Ends an episode where it was last seen, naming what was running then.
+void HostConnection::finish(Episode e) {
+    if (!e.lastTop.isEmpty())
+        e.top = e.lastTop;
+    const QVariantMap map = episodeMap(e, false);
+    m_recent.prepend(map);
+    while (m_recent.size() > MaxRecentEpisodes)
+        m_recent.removeLast();
+    emit episodeClosed(map);
+}
+
+// Ends every episode, or all but the link's.
+void HostConnection::closeEpisodes(bool keepLink) {
+    QList<Episode> keep;
+    const QList<Episode> all = m_active;
+    for (const Episode &e : all) {
+        if (keepLink && e.kind == "link")
+            keep.append(e);
+        else
+            finish(e);
+    }
+    if (keep.size() == m_active.size())
+        return;
+    m_active = keep;
+    emit recentEpisodesChanged();
+    emit activeEpisodesChanged();
 }
 
 void HostConnection::readOutput() {
@@ -259,9 +486,11 @@ QVariant HostConnection::sanitized(const QVariant &value, int depth) {
     }
 }
 
-void HostConnection::handleLine(const QByteArray &line) {
+void HostConnection::handleLine(const QByteArray &line, qint64 now) {
     if (line.size() > MaxLine)
         return;
+    if (now < 0)
+        now = QDateTime::currentMSecsSinceEpoch();
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
@@ -309,9 +538,9 @@ void HostConnection::handleLine(const QByteArray &line) {
     if (type != "sample")
         return;
 
-    m_lastUpdate = QDateTime::currentMSecsSinceEpoch();
+    m_lastUpdate = now;
     if (m_status != "live")
-        setStatus("live");
+        setStatus("live", {}, now);
 
     // History keeps moving while paused, so resuming shows no gap; only the
     // numbers on screen hold still.
@@ -369,6 +598,7 @@ void HostConnection::handleLine(const QByteArray &line) {
     m_throttles.append(QVariant(object.value("throttling").toList().mid(0, 16)));
     while (m_throttles.size() > HistoryLength)
         m_throttles.removeFirst();
+    updateEpisodes(&object, now);
     if (!m_paused)
         m_sample = object;
     emit sampleChanged();
