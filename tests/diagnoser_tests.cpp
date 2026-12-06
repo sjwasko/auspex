@@ -198,7 +198,7 @@ private slots:
         QVERIFY(all.contains("Peak CPU temperature=99 °C"));
         QVERIFY(all.contains("Peak power=96 W"));
         QVERIFY(all.contains("Average power=72 W"));
-        QVERIFY(all.contains("Swap in use=2.0 GiB of 8.0 GiB"));
+        QVERIFY(all.contains("Swap in use now=2.0 GiB of 8.0 GiB"));
         QVERIFY(all.contains("Top process=python3 (train.py)"));
     }
 
