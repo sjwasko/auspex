@@ -386,22 +386,19 @@ void HostConnection::updateEpisodes(const QVariantMap *sample, qint64 now) {
     }
     // Quiet for QuietMs: the episode is over. Built into a new list rather
     // than erased from the one being walked.
-    QList<Episode> keep;
+    QList<Episode> keep, ended;
     for (int i = 0; i < m_active.size(); ++i) {
         Episode e = m_active.at(i);
-        if (!touched.contains(i)) {
+        if (!touched.contains(i))
             e.quiet = true;
-            if (now - e.lastSeen >= QuietMs) {
-                finish(e);
-                changed = true;
-                continue;
-            }
-        }
-        keep.append(e);
+        (e.quiet && now - e.lastSeen >= QuietMs ? ended : keep).append(e);
     }
     m_active = keep;
-    if (changed)
+    for (const Episode &e : std::as_const(ended))
+        finish(e);
+    if (!ended.isEmpty())
         emit recentEpisodesChanged();
+    changed = changed || !ended.isEmpty();
     // Live peaks alone refresh the list now and then, not every second.
     if (changed || (m_peaksDirty && now - m_peaksShown >= PeakRefreshMs)) {
         m_peaksShown = now;
@@ -423,17 +420,14 @@ void HostConnection::finish(Episode e) {
 
 // Ends every episode, or all but the link's.
 void HostConnection::closeEpisodes(bool keepLink) {
-    QList<Episode> keep;
-    const QList<Episode> all = m_active;
-    for (const Episode &e : all) {
-        if (keepLink && e.kind == "link")
-            keep.append(e);
-        else
-            finish(e);
-    }
-    if (keep.size() == m_active.size())
+    QList<Episode> keep, ended;
+    for (const Episode &e : std::as_const(m_active))
+        (keepLink && e.kind == "link" ? keep : ended).append(e);
+    if (ended.isEmpty())
         return;
     m_active = keep;
+    for (const Episode &e : std::as_const(ended))
+        finish(e);
     emit recentEpisodesChanged();
     emit activeEpisodesChanged();
 }
