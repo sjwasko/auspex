@@ -19,6 +19,8 @@
 #include "hostconnection.h"
 
 #include <QJsonDocument>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include "theme.h"
 #include "translator.h"
 #include "throttle.h"
@@ -706,6 +708,63 @@ private slots:
         for (int s = 100; s < 112; ++s)
             sample(s, false);
         QCOMPARE(closed.size(), 1);
+    }
+
+    // PL4 is touched for a second or two all day: only a minute of it is an alert.
+    void briefPeakPowerIsNotAnAlert()
+    {
+        HostConnection host("hostA");
+        QSignalSpy changed(&host, &HostConnection::activeEpisodesChanged);
+        QSignalSpy closed(&host, &HostConnection::episodeClosed);
+        const qint64 t0 = 1700000000000;
+        auto sample = [&](qint64 s, bool on) {
+            const QVariantMap m{{"type", "sample"}, {"throttling", on ? QVariantList{"Power (PL4, peak)"} : QVariantList{}}};
+            host.handleLine(QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Compact), t0 + s * 1000);
+        };
+        for (int s = 0; s < 30; ++s)
+            sample(s, s < 4);
+        QVERIFY(host.activeEpisodes().isEmpty());
+        QVERIFY(host.recentEpisodes().isEmpty());
+        QCOMPARE(changed.size(), 0);
+        QCOMPARE(closed.size(), 0);
+        // Still counted in the throttle history.
+        QCOMPARE(host.throttleHistory().at(0).toList(), QVariantList{"Power (PL4, peak)"});
+        for (int s = 100; s <= 160; ++s)
+            sample(s, true);
+        QCOMPARE(host.activeEpisodes().size(), 1);
+        QCOMPARE(changed.size(), 1);
+        for (int s = 161; s < 172; ++s)
+            sample(s, false);
+        QCOMPARE(closed.size(), 1);
+        QCOMPARE(closed.at(0).at(0).toMap().value("start").toDouble(), double(t0 + 100000));
+        // Cut short by the link or by quitting: still not an alert.
+        sample(200, true);
+        host.stop();
+        QCOMPARE(closed.size(), 1);
+    }
+
+    // A stored episode that overlaps a live one of the same host, kind and
+    // reason is the same episode; everything else is kept, newest first.
+    void liveAndStoredEpisodesMerge()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQml\nimport 'qrc:/Episode.js' as E\n"
+                          "QtObject { function run(live, stored) { return E.merge(live, stored).map(function (e) { return e.key }).join(' ') } }", QUrl("qrc:/t.qml"));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto e = [](const char *key, const char *host, const char *reason, double start, double end) {
+            return QVariant(QVariantMap{{"key", key}, {"host", host}, {"kind", "throttle"}, {"reason", reason},
+                                        {"start", start}, {"end", end}, {"active", end == 0}});
+        };
+        const QVariantList live{e("active", "a", "x", 500000, 0), e("ended", "a", "y", 300000, 310000)};
+        const QVariantList stored{e("same-active", "a", "x", 490000, 505000), e("other-host", "b", "x", 480000, 505000),
+                                  e("same-ended", "a", "y", 301000, 309000), e("near-ended", "a", "y", 280000, 290000),
+                                  e("older", "a", "y", 100000, 110000), e("older2", "a", "y", 90000, 95000)};
+        QVariant out;
+        QVERIFY(QMetaObject::invokeMethod(object.get(), "run", Q_RETURN_ARG(QVariant, out),
+                                          Q_ARG(QVariant, QVariant(live)), Q_ARG(QVariant, QVariant(stored))));
+        QCOMPARE(out.toString(), QString("active other-host ended older older2"));
     }
 
     void peaksDoNotChurnTheList()

@@ -60,6 +60,8 @@ public:
     static constexpr int MaxThreads = 1024;
     static constexpr qint64 QuietMs = 10000;
     static constexpr qint64 PeakRefreshMs = 5000;
+    // A PL4 (peak power) limit is an alert only once it has lasted this long.
+    static constexpr qint64 BriefMs = 60000;
     static constexpr int MaxRecentEpisodes = 200;
     // Strings trimmed to MaxString with control characters removed, lists to
     // MaxList; applied to everything the agent sends before it's used.
@@ -149,6 +151,7 @@ private:
     void updateEpisodes(const QVariantMap *sample, qint64 now);
     void closeEpisodes(bool keepLink);
     void finish(Episode e);
+    static bool brief(const Episode &e);
     QList<Condition> conditions(const QVariantMap &sample) const;
     bool hasEpisode(const QString &kind, const QString &reason) const;
 

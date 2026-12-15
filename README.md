@@ -58,7 +58,7 @@ launcher entry, icon and user service.
 (needs Docker), then:
 
 ```sh
-sudo apt install ./dist/auspex_0.2.0-1~ubuntu24.04_amd64.deb
+sudo apt install ./dist/auspex_0.2.1-1~ubuntu24.04_amd64.deb
 ```
 
 **macOS:** on a Mac with `brew install qt`, `bin/macos` builds `auspex.app`
@@ -118,8 +118,10 @@ top, then what happened since the window opened, newest first, each with
 when it started, how long it lasted and the peaks behind it. An alert is an
 **episode**, not a sample: a limit that comes and goes every second (Strix
 Halo's power caps under load) is one episode with a count of bursts, and it
-ends 10 seconds after the last one. Episodes are kept in the history file for
-a year.
+ends 10 seconds after the last one. Intel's peak power limit (PL4) is touched
+for a moment all day long, so it's an alert only once it lasts a minute; the
+throttle history still counts it. Episodes are kept in the history file for a
+year.
 
 **Expand** (or `F`) opens every alert full-window, this host's or the
 fleet's, by kind, with search. Pick one and **Diagnose with AI**:

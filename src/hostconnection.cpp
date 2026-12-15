@@ -309,6 +309,12 @@ QList<HostConnection::Condition> HostConnection::conditions(const QVariantMap &s
     return out;
 }
 
+// Intel laptops touch PL4 for a moment all day long. That is normal, and as
+// alerts it buried the rest, so it stays in the throttle history only.
+bool HostConnection::brief(const Episode &e) {
+    return e.reason == "Power (PL4, peak)" && e.lastSeen - e.start < BriefMs;
+}
+
 QVariantMap HostConnection::episodeMap(const Episode &e, bool active) const {
     QVariantMap m{{"key", QString("%1|%2|%3|%4").arg(m_name, e.kind, e.reason).arg(e.start / 1000)},
                   {"host", m_name}, {"kind", e.kind}, {"category", e.category}, {"severity", e.severity},
@@ -324,7 +330,8 @@ QVariantMap HostConnection::episodeMap(const Episode &e, bool active) const {
 QVariantList HostConnection::activeEpisodes() const {
     QVariantList list;
     for (int i = m_active.size() - 1; i >= 0; --i)
-        list.append(episodeMap(m_active.at(i), true));
+        if (!brief(m_active.at(i)))
+            list.append(episodeMap(m_active.at(i), true));
     return list;
 }
 
@@ -349,15 +356,16 @@ void HostConnection::updateEpisodes(const QVariantMap *sample, qint64 now) {
             e.top = e.lastTop = top;
             e.start = e.lastSeen = now;
             m_active.append(e);
-            changed = true;
+            changed = changed || !brief(e);
         } else {
             Episode &e = m_active[i];
-            if (e.quiet) {
+            const bool wasBrief = brief(e), burst = e.quiet;
+            if (burst) {
                 ++e.bursts;
                 e.quiet = false;
-                changed = true;
             }
             e.lastSeen = now;
+            changed = changed || (!brief(e) && (burst || wasBrief));
             if (!top.isEmpty())
                 e.lastTop = top;
             // The worst value: least memory left, else the highest.
@@ -393,7 +401,10 @@ void HostConnection::updateEpisodes(const QVariantMap *sample, qint64 now) {
         Episode e = m_active.at(i);
         if (!touched.contains(i))
             e.quiet = true;
-        (e.quiet && now - e.lastSeen >= QuietMs ? ended : keep).append(e);
+        if (!e.quiet || now - e.lastSeen < QuietMs)
+            keep.append(e);
+        else if (!brief(e))
+            ended.append(e);
     }
     m_active = keep;
     for (const Episode &e : std::as_const(ended))
@@ -411,6 +422,8 @@ void HostConnection::updateEpisodes(const QVariantMap *sample, qint64 now) {
 
 // Ends an episode where it was last seen, naming what was running then.
 void HostConnection::finish(Episode e) {
+    if (brief(e))
+        return;
     if (!e.lastTop.isEmpty())
         e.top = e.lastTop;
     const QVariantMap map = episodeMap(e, false);

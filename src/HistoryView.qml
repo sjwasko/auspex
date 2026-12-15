@@ -121,7 +121,8 @@ Flickable {
     Component.onCompleted: { pickGpu(); reload() }
     // The live range follows the clock; a zoomed view holds still.
     Timer {
-        interval: root.ranges[root.rangeIndex].seconds <= 86400 ? 5000 : 60000
+        // About as often as a new point can appear: rereading a day takes a while.
+        interval: Math.max(5000, Math.min(60000, root.step * 1000))
         running: root.visible
         repeat: true
         // A zoomed view holds still; the GPU list refreshes either way.
@@ -259,31 +260,61 @@ Flickable {
                 text: root.episodes.length ? qsTr("Alerts  ·  %1").arg(root.episodes.length) : qsTr("Alerts  ·  none in this span")
                 color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold
             }
-            Item {
+            // One picture, not an item per alert: a day can hold a thousand.
+            Canvas {
                 id: lane
+                property var hovered: null
+                readonly property color line: theme.border
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14; bottomMargin: 10 }
                 height: 18
-                Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: theme.border }
-                Repeater {
-                    model: root.episodes
-                    Rectangle {
-                        required property var modelData
-                        readonly property real span: Math.max(1, root.to - root.from)
-                        readonly property real a: Math.max(root.from, modelData.start / 1000)
-                        readonly property real b: Math.min(root.to, modelData.active || !modelData.end ? root.to : modelData.end / 1000)
-                        x: (a - root.from) / span * lane.width
-                        width: Math.max(4, (b - a) / span * lane.width)
-                        height: modelData.severity === "critical" ? 18 : modelData.severity === "warn" ? 14 : 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        radius: 2
-                        color: E.tone(modelData, theme)
-                        opacity: laneHover.hovered ? 1 : 0.75
-                        HoverHandler { id: laneHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: root.episodeClicked(modelData) }
-                        ToolTip.visible: laneHover.hovered
-                        ToolTip.delay: 200
-                        ToolTip.text: E.title(modelData) + "\n" + F.when(modelData.start) + " · " + E.span(modelData, Date.now())
+                function bar(e) {
+                    var span = Math.max(1, root.to - root.from)
+                    var a = Math.max(root.from, e.start / 1000), b = Math.min(root.to, e.active || !e.end ? root.to : e.end / 1000)
+                    return { x: (a - root.from) / span * width, width: Math.max(4, (b - a) / span * width),
+                             height: e.severity === "critical" ? 18 : e.severity === "warn" ? 14 : 10 }
+                }
+                // The alert drawn on top at x.
+                function at(x) {
+                    for (var i = root.episodes.length - 1; i >= 0; i--) {
+                        var r = bar(root.episodes[i])
+                        if (x >= r.x && x <= r.x + r.width) return root.episodes[i]
                     }
+                    return null
+                }
+                onPaint: {
+                    var c = getContext("2d")
+                    c.clearRect(0, 0, width, height)
+                    c.globalAlpha = 1
+                    c.fillStyle = line
+                    c.fillRect(0, height / 2, width, 1)
+                    c.globalAlpha = 0.75
+                    for (var i = 0; i < root.episodes.length; i++) {
+                        var e = root.episodes[i], r = bar(e)
+                        c.fillStyle = E.tone(e, theme)
+                        c.fillRect(r.x, (height - r.height) / 2, r.width, r.height)
+                    }
+                }
+                onLineChanged: requestPaint()
+                onWidthChanged: requestPaint()
+                Connections { target: root; function onEpisodesChanged() { lane.requestPaint() } }
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: lane.hovered ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onPositionChanged: function (mouse) { lane.hovered = lane.at(mouse.x) }
+                    onExited: lane.hovered = null
+                    onClicked: function (mouse) { var e = lane.at(mouse.x); if (e) root.episodeClicked(e) }
+                }
+                Rectangle {
+                    readonly property var r: lane.hovered ? lane.bar(lane.hovered) : ({ x: 0, width: 0, height: 0 })
+                    visible: lane.hovered !== null
+                    x: r.x; width: r.width; height: r.height
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: 2
+                    color: E.tone(lane.hovered, theme)
+                    ToolTip.visible: visible
+                    ToolTip.delay: 200
+                    ToolTip.text: lane.hovered ? E.title(lane.hovered) + "\n" + F.when(lane.hovered.start) + " · " + E.span(lane.hovered, Date.now()) : ""
                 }
             }
         }

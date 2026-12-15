@@ -153,7 +153,8 @@ Rectangle {
                     clip: true
                     spacing: 6
                     focus: true
-                    model: E.merge(backend.episodes, root.stored).filter(root.matches)
+                    // Only while open: hosts' alerts change every few seconds.
+                    model: root.visible ? E.merge(backend.episodes, root.stored).filter(root.matches) : []
                     section.property: "active"
                     section.delegate: PlainText {
                         required property string section

@@ -52,15 +52,15 @@ function tone(e, theme) {
 // episode with their own start time, so a stored one that overlaps a live one
 // of the same host, kind and reason is the same episode.
 function merge(live, stored) {
-    var out = (live || []).slice()
+    var out = (live || []).slice(), same = {}
+    function id(e) { return e.host + "\n" + e.kind + "\n" + e.reason }
     function end(e) { return e.active || !e.end ? Infinity : e.end }
+    // Grouped first: a week can hold thousands of stored episodes, and
+    // comparing each with every other froze the window.
+    out.forEach(function (x) { var k = id(x); (same[k] = same[k] || []).push({ start: x.start, end: end(x) }) })
     ;(stored || []).forEach(function (e) {
-        for (var i = 0; i < out.length; i++) {
-            var x = out[i]
-            if (x.key === e.key || (x.host === e.host && x.kind === e.kind && x.reason === e.reason
-                                    && x.start <= end(e) + 15000 && e.start <= end(x) + 15000)) return
-        }
-        out.push(e)
+        var start = e.start, stop = end(e)
+        if (!(same[id(e)] || []).some(function (x) { return x.start <= stop + 15000 && start <= x.end + 15000 })) out.push(e)
     })
     out.sort(function (a, b) { return (b.active - a.active) || (b.start - a.start) })
     return out
