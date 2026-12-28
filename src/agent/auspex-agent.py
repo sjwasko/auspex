@@ -125,6 +125,24 @@ def read_gpu_metrics(path):
     return GpuMetricsV3.from_buffer_copy(raw[:C.sizeof(GpuMetricsV3)])
 
 
+def gpu_busy(gpu):
+    """GPU busy in percent. The BC-250 firmware has no gpu_busy_percent; its
+    governor publishes gpu_metrics v2 instead, with average_gfx_activity in
+    hundredths of a percent at byte 28."""
+    busy = read_int(gpu + "/gpu_busy_percent")
+    if busy is not None:
+        return busy
+    try:
+        with open(gpu + "/gpu_metrics", "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    if len(raw) < 30 or raw[2] != 2:
+        return None
+    activity = valid(int.from_bytes(raw[28:30], "little"))
+    return min(100.0, round(activity / 100, 1)) if activity is not None else None
+
+
 def valid(value, limit=0xFFFF):
     """The SMU reports a field it does not support as all ones."""
     return None if value in (limit, 0xFFFFFFFF) else value
@@ -1091,7 +1109,7 @@ class Agent:
             power = read_int(h + "/power1_input")
         cap = read_int(h + "/power1_cap") if h else None
         out = {
-            "busy": read_int(self.gpu + "/gpu_busy_percent"),
+            "busy": gpu_busy(self.gpu),
             "mhz": round(freq / 1e6) if freq else None,
             "temp_c": round(temp / 1000, 1) if temp else None,
             "socket_w": round(power / 1e6, 1) if power else None,
