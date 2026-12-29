@@ -440,9 +440,35 @@ private slots:
         QVERIFY(window->property("onButton").toBool());
         QTest::keyClick(window, Qt::Key_Space);
         QCOMPARE(window->property("page").toString(), QString("cpu"));
-        QVERIFY(tabTo("two.invalid"));
+        // The host drop-down: open it, move, pick. Space and Esc are its own.
+        QVERIFY(tabTo("Host: one.invalid"));
+        auto listOpen = [&] { return window->property("menuOpen").toBool(); };
+        auto inList = [&] {
+            for (auto *item = window->activeFocusItem(); item; item = item->parentItem())
+                if (item->objectName() == "hostList") return listOpen();
+            return false;
+        };
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(inList());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!listOpen());
+        QCOMPARE(window->property("page").toString(), QString("cpu"));
+        QVERIFY(label().startsWith("Host: "));
         QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(inList());
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Space);
         QCOMPARE(backend.currentIndex(), 1);
+        QTRY_VERIFY(!listOpen());
+        // Ctrl+number still switches, with the list open or not.
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+        QCOMPARE(backend.currentIndex(), 0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(inList());
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+        QCOMPARE(backend.currentIndex(), 1);
+        QTRY_VERIFY(!listOpen());
+        QVERIFY(label().startsWith("Host: two.invalid"));
 
         // The Menu key opens the host's menu; its last row removes the host.
         QTest::keyClick(window, Qt::Key_Menu);
@@ -454,7 +480,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(backend.hosts().size(), 1);
         QTRY_VERIFY(label() != "Remove from dashboard");
-        QVERIFY(tabTo("one.invalid"));
+        QTRY_VERIFY(!listOpen());
+        QVERIFY(tabTo("Host: one.invalid"));
 
         // Esc lets go of the button first, then goes back to the overview.
         QTest::keyClick(window, Qt::Key_Escape);
@@ -480,7 +507,7 @@ private slots:
         QVERIFY(!window->property("shortcutsFree").toBool());
         for (int i = 0; i < 20; ++i) {
             QTest::keyClick(window, Qt::Key_Tab);
-            QVERIFY2(!label().startsWith("+ Add host") && !label().startsWith("one.invalid,"), qPrintable(label()));
+            QVERIFY2(!label().startsWith("+ Add host") && !label().startsWith("Host: "), qPrintable(label()));
         }
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
@@ -674,10 +701,10 @@ private slots:
             QSqlQuery q(db);
             QVERIFY(q.exec("PRAGMA user_version") && q.next());
             QCOMPARE(q.value(0).toInt(), HistoryStore::SchemaVersion);
-            for (const char *c : {"cpu_temp", "thermal", "throttle_mask"})
+            for (const char *c : {"cpu_temp", "thermal", "throttle_mask", "tok_read", "tok_read_s", "tok_write", "tok_write_s"})
                 QVERIFY(columns(db, "s1").contains(c));
             for (const char *table : {"m1", "m10"})
-                for (const char *c : {"cpu_temp", "thermal", "cpu_temp_max", "throttle_mask"})
+                for (const char *c : {"cpu_temp", "thermal", "cpu_temp_max", "throttle_mask", "tok_read", "tok_write_s"})
                     QVERIFY(columns(db, table).contains(c));
             for (const char *table : {"thr_m1", "thr_m10", "episodes", "reports"})
                 QVERIFY2(!columns(db, table).isEmpty(), table);
@@ -707,6 +734,43 @@ private slots:
         QCOMPARE(Throttle::label(Throttle::OtherBit), QString("Other"));
         QCOMPARE(Throttle::reasons(Throttle::mask({"Thermal (GPU)", "Power (fast)"})), QStringList({"Power (fast)", "Thermal (GPU)"}));
         QVERIFY(Throttle::thermal("Thermal pressure") && Throttle::thermal("PROCHOT") && !Throttle::thermal("Power brake"));
+    }
+
+    // Speeds count only the time a model worked, in every table, and totals
+    // survive the rollups.
+    void tokensRollUp()
+    {
+        QTemporaryDir dir;
+        const qint64 now = QDateTime::currentSecsSinceEpoch() / 600 * 600;
+        const QVariantMap hello{{"gpu", QVariantMap{{"vendor", "amd"}, {"name", "gpu"}}}};
+        HistoryStore store(dir.path());
+        // Each minute: 1 s reading 1,000 tokens, 9 s writing 50 a second,
+        // then idle; for its last 20 s no model server at all.
+        for (qint64 t = now - 600; t < now; ++t) {
+            const int s = t % 60;
+            QVariant llm;
+            if (s < 40)
+                llm = QVariantMap{{"read_tok", s == 0 ? 1000 : 0}, {"read_s", s == 0 ? 1 : 0},
+                                  {"write_tok", s > 0 && s < 10 ? 50 : 0}, {"write_s", s > 0 && s < 10 ? 1 : 0}};
+            store.record("hostA", hello, {{"gpu", QVariantMap{{"busy", 50.0}}}, {"llm", llm}}, t);
+        }
+        // An agent from before 0.2.4 says nothing about models.
+        store.record("old", hello, {{"gpu", QVariantMap{{"busy", 50.0}}}}, now - 5);
+        store.flush(now);
+        const int id = store.gpuFor("hostA");
+        for (qint64 from : {now - 600, now - 2 * 86400, now - 40 * 86400}) {
+            const QVariantMap s = store.summary(id, from, now);
+            QCOMPARE(qRound(s.value("tok_read").toDouble()), 10000);
+            QCOMPARE(qRound(s.value("tok_write").toDouble()), 4500);
+            QCOMPARE(qRound(s.value("read_tps").toDouble()), 1000);
+            QCOMPARE(qRound(s.value("write_tps").toDouble()), 50);
+        }
+        const QVariantMap series = store.query(id, now - 600, now, 11).value("series").toMap();
+        QCOMPARE(qRound(series.value("write_tps").toList().at(1).toDouble()), 50);
+        QVERIFY(store.summary(store.gpuFor("old"), now - 600, now).value("read_tps").isNull());
+        const QList<QByteArray> csv = store.csv(id, now - 600, now).split('\n');
+        QVERIFY(csv.at(0).endsWith("tok_write_s,read_tps,write_tps,top_process"));
+        QCOMPARE(csv.at(1).count(','), csv.at(0).count(','));
     }
 
     void throttleReasonsRollUp()

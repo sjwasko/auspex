@@ -23,6 +23,15 @@ function gib(b, digits) {
 
 function rate(bps) { return missing(bps) ? "—" : bytes(bps) + "/s" }
 
+// Tokens per second: a decimal only while it matters.
+function tps(v) { return missing(v) ? "—" : num(v, v > 0 && v < 100 ? 1 : 0) }
+
+// A count of tokens: 950, 12.3 k, 4.56 M.
+function tokens(v) {
+    if (missing(v)) return "—"
+    return v >= 1e6 ? num(v / 1e6, 2) + " M" : v >= 1e4 ? num(v / 1e3, 1) + " k" : num(v)
+}
+
 function pct(v, digits) { return missing(v) ? "—" : num(v, digits || 0) + "%" }
 
 function watts(v) { return missing(v) ? "—" : num(v, v < 10 ? 1 : 0) + " W" }

@@ -38,6 +38,7 @@ Flickable {
         for (var i = 0; i < gpuList.length; i++) if (gpuList[i].id === gpuId) return gpuList[i]
         return null
     }
+    readonly property bool hasTokens: (summary.tok_read || 0) + (summary.tok_write || 0) > 0
     readonly property real hoverTime: hoverIndex >= 0 ? (result.from || 0) + hoverIndex * step : 0
 
     function maxOf(list, floor) {
@@ -233,6 +234,10 @@ Flickable {
                     value: root.reasonsText(root.summary.throttled_by_reason)
                     color: root.summary.thermal_seconds > 0 ? theme.bad : theme.warn
                 }
+                Stat { visible: root.hasTokens; label: qsTr("Tokens read"); value: F.tokens(root.summary.tok_read); color: theme.cpu }
+                Stat { visible: root.hasTokens; label: qsTr("Read speed"); value: qsTr("%1 tok/s").arg(F.tps(root.summary.read_tps)) }
+                Stat { visible: root.hasTokens; label: qsTr("Tokens written"); value: F.tokens(root.summary.tok_write); color: theme.gpu }
+                Stat { visible: root.hasTokens; label: qsTr("Write speed"); value: qsTr("%1 tok/s").arg(F.tps(root.summary.write_tps)) }
                 Stat { label: qsTr("Average bandwidth"); value: F.pct(root.summary.bandwidth_avg) }
                 Stat { label: qsTr("Peak GPU memory"); value: F.missing(root.summary.mem_max) ? "—" : qsTr("%1 GiB").arg(F.num(root.summary.mem_max, 1)) }
             }
@@ -320,6 +325,28 @@ Flickable {
             columnSpacing: 12
             rowSpacing: 12
 
+            HistoryGraph {
+                visible: root.hasTokens
+                view: root
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 190
+                title: qsTr("Tokens read")
+                note: qsTr("tokens per second while a model worked")
+                values: root.series.read_tps || []
+                maximum: root.maxOf(root.series.read_tps, 10) * 1.15
+                color: theme.cpu
+                format: function (v) { return F.missing(v) ? "—" : qsTr("%1 tok/s").arg(F.tps(v)) }
+            }
+            HistoryGraph {
+                visible: root.hasTokens
+                view: root
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 190
+                title: qsTr("Tokens written")
+                note: qsTr("tokens per second while a model worked")
+                values: root.series.write_tps || []
+                maximum: root.maxOf(root.series.write_tps, 10) * 1.15
+                color: theme.gpu
+                format: function (v) { return F.missing(v) ? "—" : qsTr("%1 tok/s").arg(F.tps(v)) }
+            }
             HistoryGraph {
                 view: root
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 190

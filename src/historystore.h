@@ -44,7 +44,8 @@ public:
     static constexpr int ReportKeep = 200;
     // 0: auspex 0.0.x. 1: cpu_temp, thermal and throttle_mask columns,
     // per-reason throttle seconds (thr_m1, thr_m10), episodes, reports.
-    static constexpr int SchemaVersion = 1;
+    // 2: tokens read and written, and the seconds spent on each.
+    static constexpr int SchemaVersion = 2;
 
     explicit HistoryStore(const QString &directory, QObject *parent = nullptr);
     ~HistoryStore() override;
@@ -70,7 +71,8 @@ public:
     Q_INVOKABLE int gpuFor(const QString &host) const;
     // About `points` evenly spaced buckets between from and to (seconds),
     // from the finest table that covers the range: {from, step, tier,
-    // series: {busy: [...], busy_max: [...], ...}, top: [names]}. Missing
+    // series: {busy: [...], busy_max: [...], ...}, top: [names]}; read_tps
+    // and write_tps are speeds while a model worked, not over idle time. Missing
     // buckets are NaN.
     Q_INVOKABLE QVariantMap query(int gpu, double from, double to, int points) const;
     // Totals for a range: time recorded, average and peak busy, energy, time

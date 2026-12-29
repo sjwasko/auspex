@@ -26,7 +26,9 @@ ApplicationWindow {
     readonly property bool hasData: host && host.sample && host.sample.cpu !== undefined
     property bool helpVisible: false
     // Single keys belong to a text box while one has focus (the process filter).
-    readonly property bool shortcutsFree: !addDialog.visible && !elevateDialog.visible && !alertsOverlay.visible && !(win.activeFocusItem instanceof TextInput)
+    readonly property bool shortcutsFree: !addDialog.visible && !elevateDialog.visible && !alertsOverlay.visible && !menuOpen && !(win.activeFocusItem instanceof TextInput)
+    // An open list or menu takes the keys, Esc included.
+    readonly property bool menuOpen: hostPicker.open || hostMenu.visible
     // Space and Esc belong to a button while Tab has put the focus ring on it.
     readonly property bool onButton: win.activeFocusItem !== null && win.activeFocusItem.visualFocus === true
     property string page: startPage
@@ -54,7 +56,7 @@ ApplicationWindow {
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut {
-        sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible
+        sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: !win.menuOpen && !addDialog.visible && !elevateDialog.visible
         onActivated: {
             if (win.activeFocusItem instanceof TextInput || win.onButton && !alertsOverlay.visible) win.activeFocusItem.focus = false
             else if (alertsOverlay.visible) alertsOverlay.close()
@@ -187,7 +189,25 @@ ApplicationWindow {
                         PlainText { text: "auspex"; color: theme.text; font.pixelSize: 20; font.weight: Font.Bold; font.letterSpacing: 1 }
                     }
 
-                    PlainText { text: qsTr("Views"); color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2 }
+                    HostPicker {
+                        id: hostPicker
+                        ui: win
+                        Layout.fillWidth: true
+                        onMenuRequested: function (host, index, item, x, y) {
+                            var at = item.mapToItem(page, x, y)
+                            hostMenu.openFor(host, index)
+                            hostMenu.popup(page, at.x, at.y)
+                        }
+                    }
+                    UiButton {
+                        Layout.fillWidth: true
+                        implicitHeight: 32
+                        text: qsTr("+ Add host")
+                        tip: qsTr("Add a host (Ctrl+N)")
+                        onClicked: addDialog.openFresh()
+                    }
+
+                    PlainText { text: qsTr("Views"); color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2; Layout.topMargin: 12 }
                     Repeater {
                         model: win.pages
                         delegate: Rectangle {
@@ -222,105 +242,6 @@ ApplicationWindow {
                                 PlainText { text: pageRow.modelData.key; color: theme.faint; font.pixelSize: 11; font.family: "monospace" }
                             }
                         }
-                    }
-
-                    PlainText { text: qsTr("Hosts"); color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.bottomMargin: 2; Layout.topMargin: 16 }
-                    Repeater {
-                        model: backend.hosts
-                        delegate: Rectangle {
-                            id: hostRow
-                            required property var modelData
-                            required property int index
-                            readonly property bool current: backend.currentIndex === index
-                            readonly property var temp: win.hostTemp(modelData)
-                            readonly property var watts: win.hostWatts(modelData)
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 50
-                            radius: theme.radiusMd
-                            color: current ? theme.selected : hover.hovered ? theme.hover : "transparent"
-                            // Red while thermally hot, whether or not it's on screen.
-                            border.color: win.hostHot(modelData) ? theme.bad : current ? theme.accent : "transparent"
-                            HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: backend.currentIndex = hostRow.index }
-                            // Right-click: watch this host as root, or stop.
-                            TapHandler {
-                                acceptedButtons: Qt.RightButton
-                                onTapped: { hostMenu.openFor(hostRow.modelData, hostRow.index); hostMenu.popup() }
-                            }
-                            Pressable {
-                                label: hostRow.modelData.name + ", " + win.statusText(hostRow.modelData)
-                                selected: hostRow.current
-                                onActivated: backend.currentIndex = hostRow.index
-                                // The Menu key, or Shift+F10, is the keyboard's right-click.
-                                Keys.onPressed: function (event) {
-                                    if (event.key !== Qt.Key_Menu && !(event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) return
-                                    event.accepted = true
-                                    hostMenu.openFor(hostRow.modelData, hostRow.index)
-                                    var at = hostRow.mapToItem(page, 12, hostRow.height)
-                                    hostMenu.popup(page, at.x, at.y)
-                                }
-                            }
-                            RowLayout {
-                                anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-                                spacing: 9
-                                Rectangle { width: 8; height: 8; radius: 4; color: win.statusColor(hostRow.modelData) }
-                                ColumnLayout {
-                                    spacing: 3
-                                    Layout.fillWidth: true
-                                    RowLayout {
-                                        spacing: 5
-                                        Layout.fillWidth: true
-                                        PlainText { text: hostRow.modelData.name; color: theme.text; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-                                        Badge {
-                                            visible: hostRow.modelData.elevated
-                                            implicitHeight: 17; fontSize: 10
-                                            text: qsTr("root"); tone: theme.warn
-                                        }
-                                        Badge {
-                                            visible: hostRow.temp !== null
-                                            implicitHeight: 17; fontSize: 10; strong: true
-                                            text: F.temp(hostRow.temp)
-                                            tone: hostRow.temp >= 60 ? S.heat(hostRow.temp, theme) : "transparent"
-                                        }
-                                        PlainText {
-                                            visible: !hover.hovered || backend.hosts.length < 2
-                                            text: hostRow.index < 9 ? qsTr("Ctrl %1").arg(hostRow.index + 1) : ""
-                                            color: theme.faint; font.pixelSize: 10
-                                        }
-                                        PlainText {
-                                            visible: hover.hovered && backend.hosts.length > 1
-                                            text: "×"
-                                            color: removeHover.hovered ? theme.bad : theme.dim
-                                            font.pixelSize: 16
-                                            Layout.preferredHeight: 17
-                                            verticalAlignment: Text.AlignVCenter
-                                            HoverHandler { id: removeHover; cursorShape: Qt.PointingHandCursor }
-                                            TapHandler { onTapped: backend.removeHost(hostRow.index) }
-                                            UiToolTip { visible: removeHover.hovered; text: qsTr("Remove from dashboard") }
-                                        }
-                                    }
-                                    PlainText {
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                        text: !win.live(hostRow.modelData) ? win.statusText(hostRow.modelData)
-                                              : [qsTr("CPU %1").arg(F.pct(hostRow.modelData.sample.cpu.util)),
-                                                 qsTr("GPU %1").arg(F.pct(hostRow.modelData.sample.gpu ? hostRow.modelData.sample.gpu.busy : null)),
-                                                 hostRow.watts === null ? "" : F.watts(hostRow.watts)].filter(function (t) { return t }).join(" · ")
-                                        color: win.hostHot(hostRow.modelData) ? theme.bad : theme.dim
-                                        font.pixelSize: 11
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    UiButton {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 2
-                        implicitHeight: 32
-                        text: qsTr("+ Add host")
-                        tip: qsTr("Add a host (Ctrl+N)")
-                        onClicked: addDialog.openFresh()
                     }
 
                     // Alerts are things worth looking up from a render for:
@@ -472,7 +393,7 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: width
-                    contentHeight: Math.max(height, 1040)
+                    contentHeight: Math.max(height, 1040 + (tokensPanel.visible ? tokensPanel.Layout.preferredHeight + grid.rowSpacing : 0))
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -502,6 +423,14 @@ ApplicationWindow {
                         Layout.preferredWidth: 1
                         Layout.preferredHeight: 310
                         Layout.maximumHeight: 310
+                    }
+                    TokensPanel {
+                        id: tokensPanel
+                        host: win.host
+                        Layout.columnSpan: 2
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 124
+                        Layout.maximumHeight: 124
                     }
                     MemoryPanel {
                         id: memoryPanel

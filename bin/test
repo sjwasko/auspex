@@ -18,3 +18,4 @@ QT_QPA_PLATFORM=offscreen ./diagnoser_tests
 
 # The agent is plain Python; make sure it still compiles.
 python3 -m py_compile "$ROOT/src/agent/auspex-agent.py"
+python3 "$ROOT/tests/agent_tests.py"

@@ -587,6 +587,10 @@ void HostConnection::handleLine(const QByteArray &line, qint64 now) {
     series("renderer", gpu.value("renderer"));
     series("tiler", gpu.value("tiler"));
     series("dec", gpu.value("dec"));
+    // Null with no model server on the host; 0 while one sits idle.
+    const QVariantMap llm = object.value("llm").toMap();
+    series("readTps", llm.value("read_tps"));
+    series("writeTps", llm.value("write_tps"));
     series("vramUsed", memory.value("vram_used").isNull() ? QVariant() : QVariant(memory.value("vram_used").toDouble() / (1024.0 * 1024 * 1024)));
 
     // One history per CPU thread, so a bogus count can't eat memory.

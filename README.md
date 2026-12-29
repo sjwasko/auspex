@@ -58,7 +58,7 @@ launcher entry, icon and user service.
 (needs Docker), then:
 
 ```sh
-sudo apt install ./dist/auspex_0.2.3-1~ubuntu24.04_amd64.deb
+sudo apt install ./dist/auspex_0.2.4-1~ubuntu24.04_amd64.deb
 ```
 
 **macOS:** on a Mac with `brew install qt`, `bin/macos` builds `auspex.app`
@@ -92,10 +92,21 @@ auspex sw-nimo box2 localhost  # several; switch with Ctrl+1–9 or J/K
 auspex                         # the hosts in ~/.config/auspex/hosts
 ```
 
-The **+** under the host list (`Ctrl+N`) adds a host by SSH alias, hostname
-or `user@host`; **×** on a hovered host removes it. Both are saved to
+The drop-down at the top of the sidebar picks the host on screen, and says when
+another one runs hot or drops off. There is no limit on hosts; `Ctrl+1`–`9`
+reach the first nine. **+ Add host** under it (`Ctrl+N`) adds one by SSH alias,
+hostname or `user@host`; **×** on a hovered host in the list removes it. Both are saved to
 `~/.config/auspex/hosts`. Right-click a host to reconnect it or watch it as
 root. On macOS the command is `/Applications/auspex.app/Contents/MacOS/auspex`.
+
+**Tokens per second.** When a host runs llama.cpp's `llama-server` (by itself or
+behind llama-swap), Overview and GPU show how fast it reads prompts and writes
+replies, and History keeps the totals and speeds. The agent asks the server over
+loopback on the host and keeps only the counts, never prompts or replies. Start
+the server with `--metrics` for exact figures: without it, requests shorter than
+a second can be missed and short prompts read low. Servers that need an API key,
+listen on another address, or use `--sleep-idle-seconds` (asking would wake them)
+are left alone. Other model servers aren't counted yet.
 
 Four pages:
 

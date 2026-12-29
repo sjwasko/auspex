@@ -24,6 +24,9 @@
         <file alias="GpuPanel.qml">GpuPanel.qml</file>
         <file alias="MemoryPanel.qml">MemoryPanel.qml</file>
         <file alias="SmallPanels.qml">SmallPanels.qml</file>
+        <file alias="TokensPanel.qml">TokensPanel.qml</file>
+        <file alias="HostRow.qml">HostRow.qml</file>
+        <file alias="HostPicker.qml">HostPicker.qml</file>
         <file alias="ProcessTable.qml">ProcessTable.qml</file>
         <file alias="CoreCard.qml">CoreCard.qml</file>
         <file alias="LedBar.qml">LedBar.qml</file>

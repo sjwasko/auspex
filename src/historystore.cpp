@@ -20,7 +20,9 @@ const QStringList &HistoryStore::metrics() {
                                      "dram_gbs", "media", "enc", "dec", "cpu", "throttled", "held",
                                      // Schema 1: CPU die temperature, and the share of the time
                                      // throttled for heat.
-                                     "cpu_temp", "thermal"};
+                                     "cpu_temp", "thermal",
+                                     // Schema 2: a model server's tokens, and seconds spent on them.
+                                     "tok_read", "tok_read_s", "tok_write", "tok_write_s"};
     return list;
 }
 
@@ -110,6 +112,12 @@ static const AddedColumn addedColumns[] = {
     {1, "m1", "throttle_mask", "INTEGER"},
     {1, "m10", "cpu_temp", "REAL"},     {1, "m10", "thermal", "REAL"},     {1, "m10", "cpu_temp_max", "REAL"},
     {1, "m10", "throttle_mask", "INTEGER"},
+    {2, "s1", "tok_read", "REAL"},      {2, "s1", "tok_read_s", "REAL"},
+    {2, "s1", "tok_write", "REAL"},     {2, "s1", "tok_write_s", "REAL"},
+    {2, "m1", "tok_read", "REAL"},      {2, "m1", "tok_read_s", "REAL"},
+    {2, "m1", "tok_write", "REAL"},     {2, "m1", "tok_write_s", "REAL"},
+    {2, "m10", "tok_read", "REAL"},     {2, "m10", "tok_read_s", "REAL"},
+    {2, "m10", "tok_write", "REAL"},    {2, "m10", "tok_write_s", "REAL"},
 };
 
 // Brings the file up to SchemaVersion in one transaction: all of it or none.
@@ -253,6 +261,11 @@ void HistoryStore::record(const QString &host, const QVariantMap &hello, const Q
     for (const QVariant &reason : throttling.toList())
         thermal = thermal || Throttle::thermal(reason.toString());
 
+    // An agent that looks for model servers and finds none counts as 0, so a
+    // rollup's average times its seconds is still the total.
+    const QVariantMap llm = sample.value("llm").toMap();
+    auto tokens = [&](const char *key) { return sample.contains("llm") ? qMax(0.0, llm.value(key).toDouble()) : qQNaN(); };
+
     Row row;
     row.gpu = id;
     row.t = time;
@@ -261,7 +274,8 @@ void HistoryStore::record(const QString &host, const QVariantMap &hello, const Q
                   dram, number(gpu.value("media")), number(gpu.value("enc")), number(gpu.value("dec")),
                   number(cpu.value("util")),
                   !knowsThrottling ? qQNaN() : (throttling.toList().isEmpty() ? 0.0 : 1.0),
-                  held, number(cpu.value("temp_c")), !knowsThrottling ? qQNaN() : (thermal ? 1.0 : 0.0)};
+                  held, number(cpu.value("temp_c")), !knowsThrottling ? qQNaN() : (thermal ? 1.0 : 0.0),
+                  tokens("read_tok"), tokens("read_s"), tokens("write_tok"), tokens("write_s")};
     row.mask = knowsThrottling ? Throttle::mask(throttling.toList()) : -1;
     // The process doing the most GPU work, so a spike can be traced to a job.
     row.topGpu = -1;
@@ -500,6 +514,13 @@ QVariantMap HistoryStore::query(int gpu, double from, double to, int points) con
     QVariantMap map;
     for (int c = 0; c < names.size(); ++c)
         map.insert(names.at(c), series.at(c));
+    for (const QString &kind : {QStringLiteral("read"), QStringLiteral("write")}) {
+        const QVariantList tokens = series.at(m.indexOf("tok_" + kind)), seconds = series.at(m.indexOf("tok_" + kind + "_s"));
+        QVariantList speed;
+        for (int i = 0; i < count; ++i)
+            speed.append(seconds.at(i).toDouble() > 0 ? tokens.at(i).toDouble() / seconds.at(i).toDouble() : tokens.at(i).toDouble() * 0);
+        map.insert(kind + "_tps", speed);
+    }
     out.insert("from", double(start));
     out.insert("step", double(step));
     out.insert("count", count);
@@ -522,7 +543,8 @@ QVariantMap HistoryStore::summary(int gpu, double from, double to) const {
     q.prepare(QString("SELECT sum(%1), sum(busy * %1) / sum(CASE WHEN busy IS NULL THEN 0 ELSE %1 END), max(%2), "
                       "sum(power * %1) / sum(CASE WHEN power IS NULL THEN 0 ELSE %1 END), max(%3), sum(power * %1), "
                       "max(%4), sum(throttled * %1), sum(bandwidth * %1) / sum(CASE WHEN bandwidth IS NULL THEN 0 ELSE %1 END), max(%5), "
-                      "max(mem_gib), sum(thermal * %1), max(%7) FROM %6 WHERE gpu = ? AND t >= ? AND t <= ?")
+                      "max(mem_gib), sum(thermal * %1), max(%7), sum(tok_read * %1), sum(tok_read_s * %1), "
+                      "sum(tok_write * %1), sum(tok_write_s * %1) FROM %6 WHERE gpu = ? AND t >= ? AND t <= ?")
                   .arg(n, raw ? "busy" : "busy_max", raw ? "power" : "power_max", raw ? "temp" : "temp_max",
                        raw ? "bandwidth" : "bandwidth_max", table, raw ? "cpu_temp" : "cpu_temp_max"));
     q.addBindValue(gpu);
@@ -531,9 +553,14 @@ QVariantMap HistoryStore::summary(int gpu, double from, double to) const {
     if (q.exec() && q.next()) {
         const QStringList keys = {"seconds", "busy_avg", "busy_max", "power_avg", "power_max", "energy_j",
                                   "temp_max", "throttled_s", "bandwidth_avg", "bandwidth_max", "mem_max",
-                                  "thermal_seconds", "cpu_temp_max"};
+                                  "thermal_seconds", "cpu_temp_max", "tok_read", "tok_read_s", "tok_write", "tok_write_s"};
         for (int i = 0; i < keys.size(); ++i)
             out.insert(keys.at(i), q.value(i).isNull() ? QVariant() : QVariant(q.value(i).toDouble()));
+        // Speeds while a model worked, so idle hours don't drag them down.
+        for (const QString &kind : {QStringLiteral("read"), QStringLiteral("write")}) {
+            const double seconds = out.value("tok_" + kind + "_s").toDouble();
+            out.insert(kind + "_tps", seconds > 0 ? QVariant(out.value("tok_" + kind).toDouble() / seconds) : QVariant());
+        }
     }
     // What was running: the processes that topped the GPU most often.
     q.prepare(QString("SELECT top_proc, sum(%1) AS s FROM %2 WHERE gpu = ? AND t >= ? AND t <= ? AND top_proc IS NOT NULL "
@@ -577,8 +604,13 @@ QByteArray HistoryStore::csv(int gpu, double from, double to) const {
     if (!raw)
         for (const QString &c : peaks())
             columns << c + "_max";
+    QStringList select = columns;
+    for (const QString &kind : {QStringLiteral("read"), QStringLiteral("write")}) {
+        columns << kind + "_tps";
+        select << QString("tok_%1 / nullif(tok_%1_s, 0)").arg(kind);
+    }
     QSqlQuery q(m_db);
-    q.prepare(QString("SELECT t, %1, top_proc FROM %2 WHERE gpu = ? AND t >= ? AND t <= ? ORDER BY t").arg(columns.join(", "), table));
+    q.prepare(QString("SELECT t, %1, top_proc FROM %2 WHERE gpu = ? AND t >= ? AND t <= ? ORDER BY t").arg(select.join(", "), table));
     q.addBindValue(gpu);
     q.addBindValue(qint64(from));
     q.addBindValue(qint64(to));

@@ -3,8 +3,9 @@
 and prints one JSON object per line on stdout.
 
 The auspex viewer pipes this script to `python3 -u -` over SSH, so the machine
-being watched needs nothing installed beyond a stock Python 3.8+. On Linux it
-reads only /proc and /sys; on a Mac, the Mach kernel, the I/O Registry and a
+being watched needs nothing installed beyond a stock Python 3.8+. It asks a
+llama.cpp server on this machine for its token counts, over loopback. On Linux
+it otherwise reads only /proc and /sys; on a Mac, the Mach kernel, the I/O Registry and a
 few stock tools (ps, ioreg, netstat). It needs no root and uses only the
 standard library.
 
@@ -15,11 +16,13 @@ reported as null rather than guessed, so the viewer can say what is missing.
 
 import ctypes as C
 import glob
+import http.client
 import json
 import os
 import re
 import socket
 import sys
+import threading
 import time
 
 def _interval():
@@ -1849,17 +1852,206 @@ class MacAgent:
         }
 
 
+# ---------------------------------------------------------------- tokens per second
+
+def model_servers():
+    """The llama.cpp servers running here: {pid: (port, model name)}. Only
+    ones that listen on loopback or everywhere, since only 127.0.0.1 is ever
+    asked, and never one that sleeps when idle: asking would wake it."""
+    found = {}
+    if sys.platform == "darwin":
+        lines = [l.split(None, 1) for l in run("/bin/ps", "-axo", "pid=,args=").splitlines()]
+        commands = [(int(l[0]), l[1].split()) for l in lines if len(l) == 2 and l[0].isdigit() and "llama-server" in l[1]]
+    else:
+        commands = []
+        for path in glob.glob("/proc/[0-9]*/cmdline"):
+            text = read(path)
+            if text and "llama-server" in text:
+                commands.append((int(path.split("/")[2]), text.split("\0")))
+    for pid, args in commands:
+        if not os.path.basename(args[0]).startswith("llama-server"):
+            continue
+        options = {}
+        for i, a in enumerate(args):
+            if a.startswith("-"):
+                key, eq, value = a.partition("=")
+                options[key] = value if eq else args[i + 1] if i + 1 < len(args) else ""
+        if "--sleep-idle-seconds" in options or "LLAMA_ARG_SLEEP_IDLE_SECONDS=" in (read("/proc/%d/environ" % pid) or ""):
+            continue
+        if options.get("--host", "127.0.0.1") not in ("127.0.0.1", "localhost", "0.0.0.0", "::"):
+            continue
+        port = options.get("--port", "8080")
+        if not port.isdigit() or not 0 < int(port) < 65536:
+            continue
+        name = (options.get("--alias") or options.get("-a") or "").split(",")[0]
+        name = name or os.path.basename(options.get("--model") or options.get("-m") or "")
+        found[pid] = (int(port), name[:64])
+    return found
+
+
+def count(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1e15 else 0
+
+
+class ModelServer:
+    """Counts one llama.cpp server's tokens: read (prompt) and written
+    (reply). /slots has each request's counts as it runs. /metrics, when the
+    server was started with --metrics, has exact totals and times, which
+    settle the count whenever it goes quiet: a request can start and finish
+    between two looks. Only numbers are kept, never prompts or replies."""
+
+    LIMIT = 4 << 20
+
+    def __init__(self, port, model):
+        self.port, self.model = port, model
+        self.lock = threading.Lock()
+        self.running = True
+        self.answered = None               # when it last did
+        self.live = [None, None]           # tokens/s now: read, written
+        self.fresh = [0.0] * 4             # since take(): tokens read, written; seconds reading, writing
+        self.slots = None
+        self.has_metrics = True
+        self.base = None                   # /metrics totals when counting began
+        self.logged = [0.0] * 4            # counted since then
+
+    def get(self, path):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request("GET", path)
+            answer = connection.getresponse()
+            body = answer.read(self.LIMIT + 1)
+            return body.decode("utf-8", "replace") if answer.status == 200 and len(body) <= self.LIMIT else None
+        finally:
+            connection.close()
+
+    def totals(self):
+        text = self.get("/metrics") if self.has_metrics else None
+        found = dict(re.findall(r"^llamacpp:(\w+) ([0-9.eE+-]+)$", text or "", re.M))
+        try:
+            return [float(found[k]) for k in ("prompt_tokens_total", "tokens_predicted_total",
+                                              "prompt_seconds_total", "tokens_predicted_seconds_total")]
+        except (KeyError, ValueError):
+            self.has_metrics = False
+            return None
+
+    def poll(self):
+        text = self.get("/slots")
+        try:
+            slots = json.loads(text) if text else None
+        except ValueError:
+            slots = None        # some other program has this port
+        if not isinstance(slots, list):
+            return False
+        now = time.monotonic()
+        gap = now - self.answered if self.answered else 0
+        tokens, seen, busy = [0, 0], {}, False
+        for slot in slots[:256]:
+            if not isinstance(slot, dict):
+                continue
+            following = slot.get("next_token")
+            if isinstance(following, list):
+                following = following[0] if following else None
+            written = following.get("n_decoded") if isinstance(following, dict) else None
+            current = (slot.get("id_task"), count(slot.get("n_prompt_tokens_processed")), count(written))
+            busy = busy or slot.get("is_processing") is True
+            seen[slot.get("id")] = current
+            if self.slots is None or current[0] is None:
+                continue
+            old = self.slots.get(slot.get("id"), (None, 0, 0))
+            if old[0] != current[0]:
+                old = (None, 0, 0)
+            tokens = [t + max(0, current[i + 1] - old[i + 1]) for i, t in enumerate(tokens)]
+        out = [float(tokens[0]), float(tokens[1]), gap if tokens[0] else 0.0, gap if tokens[1] else 0.0]
+        live = [t / gap if gap else 0.0 for t in tokens]
+        totals = self.totals()
+        if totals and not busy:
+            if self.base is None:
+                self.base = totals
+            else:
+                out = [max(0.0, t - b - l) for t, b, l in zip(totals, self.base, self.logged)]
+                self.logged = [l + o for l, o in zip(self.logged, out)]
+                # Too quick to catch running: its exact speed.
+                live = [v or (out[i] / out[i + 2] if out[i + 2] > 0 else 0.0) for i, v in enumerate(live)]
+        elif self.base:
+            self.logged = [l + o for l, o in zip(self.logged, out)]
+        with self.lock:
+            self.slots, self.answered, self.live = seen, now, live
+            self.fresh = [f + o for f, o in zip(self.fresh, out)]
+        return True
+
+    def watch(self):
+        while self.running:
+            started = time.monotonic()
+            wait = INTERVAL
+            try:
+                if not self.poll():
+                    wait = 30       # no /slots here, or it wants a key
+            except (OSError, ValueError, http.client.HTTPException):
+                wait = max(2.0, INTERVAL)
+            time.sleep(max(0.05, wait - (time.monotonic() - started)))
+
+    def take(self):
+        with self.lock:
+            fresh, self.fresh = self.fresh, [0.0] * 4
+            # A long prompt can hold an answer back; its last speed stands a while.
+            stale = self.answered is None or time.monotonic() - self.answered > 10
+            return self.answered is not None, [None, None] if stale else self.live, fresh
+
+
+class TokenMeter:
+    """Watches every model server on this machine, off the sampling thread."""
+
+    def __init__(self):
+        self.servers = {}
+        threading.Thread(target=self.search, daemon=True).start()
+
+    def search(self):
+        while True:
+            try:
+                found = model_servers()
+            except (OSError, ValueError):
+                found = {}
+            servers = {}
+            for pid, (port, model) in sorted(found.items())[:16]:
+                server = self.servers.get(pid)
+                if server is None:
+                    server = ModelServer(port, model)
+                    threading.Thread(target=server.watch, daemon=True).start()
+                servers[pid] = server
+            for pid, server in self.servers.items():
+                if pid not in servers:
+                    server.running = False
+            self.servers = servers
+            time.sleep(10)
+
+    def sample(self):
+        """This second's tokens, or None with no model server to ask."""
+        taken = [(s.model,) + s.take() for s in list(self.servers.values())]
+        taken = [t for t in taken if t[1]]
+        if not taken:
+            return None
+        add = lambda values: round(sum(values), 3) if values else None
+        lead = max(taken, key=lambda t: (t[2][0] or 0) + (t[2][1] or 0))
+        return {"model": lead[0], "servers": len(taken),
+                "read_tps": add([t[2][0] for t in taken if t[2][0] is not None]),
+                "write_tps": add([t[2][1] for t in taken if t[2][1] is not None]),
+                "read_tok": add([t[3][0] for t in taken]), "write_tok": add([t[3][1] for t in taken]),
+                "read_s": add([t[3][2] for t in taken]), "write_s": add([t[3][3] for t in taken])}
+
+
 def main():
     agent = MacAgent() if sys.platform == "darwin" else Agent()
     emit = lambda obj: sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n") or sys.stdout.flush()
     emit(agent.hello())
     agent.sample()  # primes the counters so the first real sample has rates
+    meter = TokenMeter()
     next_tick = time.monotonic()
     while True:
         next_tick += INTERVAL
         time.sleep(max(0.0, next_tick - time.monotonic()))
         started = time.monotonic()
         sample = agent.sample()
+        sample["llm"] = meter.sample()
         sample["cost_ms"] = round((time.monotonic() - started) * 1000, 1)
         emit(sample)
 

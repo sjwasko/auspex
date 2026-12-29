@@ -92,6 +92,12 @@ Flickable {
         width: root.width - 40
         spacing: 12
 
+        TokensPanel {
+            host: root.host
+            Layout.fillWidth: true
+            Layout.preferredHeight: 170
+        }
+
         Rectangle {
             Layout.fillWidth: true
             // Grows a line when the stats wrap, rather than hiding them.
