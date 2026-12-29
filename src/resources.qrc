@@ -5,7 +5,16 @@
         <file alias="Panel.qml">Panel.qml</file>
         <file alias="Meter.qml">Meter.qml</file>
         <file alias="Stat.qml">Stat.qml</file>
-        <file alias="Chip.qml">Chip.qml</file>
+        <file alias="Badge.qml">Badge.qml</file>
+        <file alias="UiButton.qml">UiButton.qml</file>
+        <file alias="UiInput.qml">UiInput.qml</file>
+        <file alias="UiDialog.qml">UiDialog.qml</file>
+        <file alias="DialogButtons.qml">DialogButtons.qml</file>
+        <file alias="UiMenuItem.qml">UiMenuItem.qml</file>
+        <file alias="UiToolTip.qml">UiToolTip.qml</file>
+        <file alias="Segmented.qml">Segmented.qml</file>
+        <file alias="Pressable.qml">Pressable.qml</file>
+        <file alias="FocusRing.qml">FocusRing.qml</file>
         <file alias="AlertCard.qml">AlertCard.qml</file>
         <file alias="AlertsOverlay.qml">AlertsOverlay.qml</file>
         <file alias="ReportHeading.qml">ReportHeading.qml</file>

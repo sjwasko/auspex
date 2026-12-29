@@ -34,7 +34,7 @@ Rectangle {
         font.pixelSize: 11
         elide: Text.ElideRight
     }
-    Chip {
+    Badge {
         id: details
         visible: panel.drillable
         anchors { right: valueText.left; verticalCenter: titleText.verticalCenter; rightMargin: 10 }
@@ -54,6 +54,12 @@ Rectangle {
     }
     HoverHandler { id: drillHover; enabled: panel.drillable; cursorShape: Qt.PointingHandCursor }
     TapHandler { enabled: panel.drillable; onTapped: panel.opened() }
+    Pressable {
+        visible: panel.drillable
+        label: qsTr("%1 details").arg(panel.title)
+        corner: panel.radius
+        onActivated: panel.opened()
+    }
 
     Item {
         id: body

@@ -18,7 +18,7 @@ Rectangle {
     signal doubleClicked()
 
     implicitHeight: col.implicitHeight + (compact ? 12 : 16)
-    radius: Math.min(8, theme.radius)
+    radius: theme.radiusMd
     color: selected ? S.tint(tone, 0.12) : hover.hovered ? theme.hover : (episode && episode.active ? S.tint(tone, 0.06) : "transparent")
     border.color: selected ? S.tint(tone, 0.6) : episode && episode.active ? S.tint(tone, 0.35) : theme.border
 
@@ -74,6 +74,16 @@ Rectangle {
         }
     }
 
+    Pressable {
+        // Lists of alerts rebuild as numbers change, which would drop the focus:
+        // the keyboard reaches them with F and the arrow keys instead.
+        activeFocusOnTab: false
+        label: [E.title(card.episode), card.showHost && card.episode ? card.episode.host : "", card.episode && card.episode.active ? qsTr("Active now") : ""]
+               .filter(function (s) { return s }).join(", ")
+        selected: card.selected
+        corner: card.radius
+        onActivated: card.clicked()
+    }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler {
         onTapped: card.clicked()

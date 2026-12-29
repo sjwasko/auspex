@@ -21,6 +21,13 @@
 #include <QJsonDocument>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include "diagnoser.h"
+#include "graphitem.h"
 #include "theme.h"
 #include "translator.h"
 #include "throttle.h"
@@ -29,6 +36,9 @@ class AuspexTests : public QObject {
     Q_OBJECT
 
 private slots:
+    // Before any test loads QML, as main.cpp does.
+    void initTestCase() { QQuickStyle::setStyle("Material"); }
+
     void hostsComeFromArgumentsThenConfigThenLocalhost()
     {
         QTemporaryDir dir;
@@ -344,11 +354,135 @@ private slots:
                 QVERIFY2(Theme::contrast(c, theme.panel()) >= 4.5, qPrintable(mode + " " + c.name()));
                 QVERIFY2(Theme::contrast(c, theme.window()) >= 4.5 || c == theme.faint(), qPrintable(mode + " " + c.name()));
             }
+            // Core cards and other muted surfaces carry the three greys.
+            for (const QColor &c : {theme.text(), theme.dim(), theme.faint()})
+                QVERIFY2(Theme::contrast(c, theme.panelRaised()) >= 4.5, qPrintable(mode + " raised " + c.name()));
+            // A focus ring has to be seen on every surface (WCAG 1.4.11).
+            for (const QColor &c : {theme.window(), theme.sidebar(), theme.panel()})
+                QVERIFY(Theme::contrast(theme.ring(), c) >= 3);
             // Selection and hover tints must show on both surfaces.
             QVERIFY(theme.selected().alpha() > theme.hover().alpha() && theme.hover().alpha() > 0);
             QVERIFY(Theme::contrast(theme.border(), theme.panel()) > 1.15);
         }
         QVERIFY(theme.text() != QColor("#ebedf2"));
+    }
+
+    // A badge is as wide as its words, and shortens them when it is squeezed.
+    void badgesFitTheirText()
+    {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nimport 'qrc:/'\nItem { property real wide: a.width; property real narrow: b.width\n"
+                          "Badge { id: a; text: 'THERMAL THROTTLE'; dot: true } Badge { id: b; text: 'A' } }", QUrl("qrc:/t.qml"));
+        QScopedPointer<QObject> item(component.create());
+        QVERIFY2(item, qPrintable(component.errorString()));
+        QVERIFY(item->property("wide").toReal() > 80);
+        QVERIFY(item->property("narrow").toReal() > 18 && item->property("narrow").toReal() < 40);
+    }
+
+    // The whole window, driven by keys alone: Tab reaches the controls,
+    // Space and Enter press what has the ring, and the single-key shortcuts
+    // still work when nothing has it.
+    void windowWorksFromTheKeyboard()
+    {
+        QTemporaryDir dir, config;
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path());
+        qmlRegisterType<GraphItem>("Auspex", 1, 0, "Graph");
+        Translator translator;
+        Theme theme(dir.path());
+        HistoryStore history(dir.path());
+        Backend backend({"one.invalid", "two.invalid"}, QString());
+        Diagnoser diagnoser;
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &list) {
+            for (const auto &w : list) warnings << w.toString();
+        });
+        auto *root = engine.rootContext();
+        root->setContextProperty("translator", &translator);
+        root->setContextProperty("theme", &theme);
+        root->setContextProperty("backend", &backend);
+        root->setContextProperty("history", &history);
+        root->setContextProperty("diagnoser", &diagnoser);
+        root->setContextProperty("screenshotPath", "");
+        root->setContextProperty("screenshotSize", "");
+        root->setContextProperty("startPage", "overview");
+        root->setContextProperty("startDialog", "");
+        root->setContextProperty("startRange", QVariant(0));
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto label = [&] {
+            auto *item = window->activeFocusItem();
+            return !item ? QString() : item->property("label").isValid() ? item->property("label").toString() : item->property("text").toString();
+        };
+        auto tabTo = [&](const QString &start) {
+            for (int i = 0; i < 40; ++i) {
+                QTest::keyClick(window, Qt::Key_Tab);
+                if (label().startsWith(start)) return true;
+            }
+            return false;
+        };
+
+        // Shortcuts, with nothing focused.
+        QTest::keyClick(window, Qt::Key_G);
+        QCOMPARE(window->property("page").toString(), QString("gpu"));
+        QTest::keyClick(window, Qt::Key_Tab, Qt::ControlModifier);
+        QCOMPARE(window->property("page").toString(), QString("history"));
+
+        // Tab, then Space or Enter.
+        QVERIFY(tabTo("CPU"));
+        QVERIFY(window->property("onButton").toBool());
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(window->property("page").toString(), QString("cpu"));
+        QVERIFY(tabTo("two.invalid"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.currentIndex(), 1);
+
+        // The Menu key opens the host's menu; its last row removes the host.
+        QTest::keyClick(window, Qt::Key_Menu);
+        for (int i = 0; i < 3 && label() != "Remove from dashboard"; ++i) {
+            QTest::keyClick(window, Qt::Key_Down);
+            QTest::qWait(30);
+        }
+        QCOMPARE(label(), QString("Remove from dashboard"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.hosts().size(), 1);
+        QTRY_VERIFY(label() != "Remove from dashboard");
+        QVERIFY(tabTo("one.invalid"));
+
+        // Esc lets go of the button first, then goes back to the overview.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!window->property("onButton").toBool());
+        QCOMPARE(window->property("page").toString(), QString("cpu"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(window->property("page").toString(), QString("overview"));
+
+        // A button opens the dialog, which takes the keys; a bad name is refused.
+        QVERIFY(tabTo("+ Add host"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(window->activeFocusItem() && window->activeFocusItem()->property("placeholderText").isValid());
+        QTest::keyClick(window, Qt::Key_Minus);
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(window->activeFocusItem()->property("invalid").toBool());
+        QCOMPARE(backend.hosts().size(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->activeFocusItem() || !window->activeFocusItem()->property("placeholderText").isValid());
+
+        // While Alerts covers the page, Tab never lands under it.
+        QTRY_VERIFY(window->property("shortcutsFree").toBool());   // the dialog has faded out
+        QTest::keyClick(window, Qt::Key_F);
+        QVERIFY(!window->property("shortcutsFree").toBool());
+        for (int i = 0; i < 20; ++i) {
+            QTest::keyClick(window, Qt::Key_Tab);
+            QVERIFY2(!label().startsWith("+ Add host") && !label().startsWith("one.invalid,"), qPrintable(label()));
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
     void translatorFallsBackToEnglish()

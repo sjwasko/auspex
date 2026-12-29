@@ -109,20 +109,18 @@ Rectangle {
                 PlainText { text: qsTr("Alerts and diagnosis"); color: theme.text; font.pixelSize: 20; font.weight: Font.DemiBold }
                 PlainText { text: qsTr("Pick an alert to see what happened, then ask the AI why and what to do"); color: theme.dim; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
             }
-            Chip { clickable: true; checked: !root.fleet; text: backend.current ? backend.current.name : qsTr("Host"); onClicked: root.fleet = false }
-            Chip { clickable: true; checked: root.fleet; text: qsTr("Fleet"); onClicked: root.fleet = true }
-            Item { width: 8 }
-            Repeater {
+            Segmented {
+                model: [{ id: false, label: backend.current ? backend.current.name : qsTr("Host") }, { id: true, label: qsTr("Fleet") }]
+                current: root.fleet
+                onPicked: function (id) { root.fleet = id }
+            }
+            Segmented {
                 model: [{ id: "all", label: qsTr("All") }, { id: "thermal", label: qsTr("Heat") }, { id: "power", label: qsTr("Power") },
                         { id: "memory", label: qsTr("Memory") }, { id: "link", label: qsTr("Connection") }]
-                Chip {
-                    required property var modelData
-                    clickable: true; checked: root.category === modelData.id; text: modelData.label
-                    onClicked: root.category = modelData.id
-                }
+                current: root.category
+                onPicked: function (id) { root.category = id }
             }
-            Item { width: 8 }
-            Chip { clickable: true; text: qsTr("Close"); tip: qsTr("Back to the dashboard (Esc)"); onClicked: root.close() }
+            UiButton { text: qsTr("Close"); tip: qsTr("Back to the dashboard (Esc)"); onClicked: root.close() }
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: theme.border }
 
@@ -139,7 +137,7 @@ Rectangle {
                 Layout.fillHeight: true
                 Layout.margins: 14
                 spacing: 10
-                TextField {
+                UiInput {
                     id: search
                     Layout.fillWidth: true
                     placeholderText: qsTr("Search alerts, hosts, processes")
@@ -223,29 +221,29 @@ Rectangle {
                             spacing: 6
                             RowLayout {
                                 spacing: 8
-                                Chip { text: root.selected ? root.selected.host : ""; fontSize: 11; strong: true }
-                                Chip {
+                                Badge { text: root.selected ? root.selected.host : ""; fontSize: 11; strong: true }
+                                Badge {
                                     visible: root.selected !== null
                                     dot: true; fontSize: 11
                                     tone: E.tone(root.selected, theme)
                                     text: root.selected && root.selected.active ? qsTr("Active now") : qsTr("Ended")
                                 }
                                 Item { Layout.fillWidth: true }
-                                Chip {
+                                UiButton {
                                     visible: diagnoser.busy
-                                    clickable: true; text: qsTr("Cancel")
+                                    implicitHeight: 34
+                                    text: qsTr("Cancel")
                                     onClicked: diagnoser.cancel()
                                 }
-                                Chip {
+                                UiButton {
                                     id: diagnoseButton
-                                    clickable: diagnoser.available && !diagnoser.busy
-                                    strong: true; fontSize: 13
+                                    variant: "default"
+                                    enabled: diagnoser.available && !diagnoser.busy
+                                    fontSize: 13
                                     implicitHeight: 34
-                                    tone: diagnoser.available ? theme.accentText : theme.faint
                                     text: diagnoser.busy ? diagnoser.stage || qsTr("Diagnosing…")
                                           : root.hasReport && root.report.status === "done" ? qsTr("✦ Diagnose again") : qsTr("✦ Diagnose with AI")
-                                    tip: diagnoser.available ? qsTr("Ask %1 (Enter)").arg(diagnoser.engineLabel)
-                                                             : qsTr("Set up the AI in ~/.config/auspex/ai.conf (see the README)")
+                                    tip: qsTr("Ask %1 (Enter)").arg(diagnoser.engineLabel)
                                     onClicked: diagnoser.diagnose(root.context(root.selected))
                                 }
                             }
@@ -265,6 +263,13 @@ Rectangle {
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
                             }
                         }
+                    }
+
+                    PlainText {
+                        visible: !diagnoser.available
+                        text: qsTr("Set up the AI in ~/.config/auspex/ai.conf (see the README)")
+                        color: theme.dim; font.pixelSize: 12
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
                     }
 
                     // Progress, and errors said plainly.
@@ -296,8 +301,8 @@ Rectangle {
                             RowLayout {
                                 spacing: 8
                                 Layout.fillWidth: true
-                                Chip { tone: root.riskTone; strong: true; fontSize: 11; text: qsTr("%1 risk").arg(root.upper(root.report.risk)) }
-                                Chip { fontSize: 11; text: qsTr("%1 confidence").arg(root.upper(root.report.confidence)) }
+                                Badge { tone: root.riskTone; strong: true; fontSize: 11; text: qsTr("%1 risk").arg(root.upper(root.report.risk)) }
+                                Badge { fontSize: 11; text: qsTr("%1 confidence").arg(root.upper(root.report.confidence)) }
                                 Item { Layout.fillWidth: true }
                                 PlainText {
                                     text: [root.report.model || root.report.engine, root.report.latencyMs ? F.num(root.report.latencyMs / 1000, 1) + " s" : "",
@@ -321,7 +326,7 @@ Rectangle {
                             Rectangle {
                                 required property var modelData
                                 width: Math.min(260, Math.max(150, factCol.implicitWidth + 24)); height: factCol.implicitHeight + 18
-                                radius: Math.min(8, theme.radius)
+                                radius: theme.radiusMd
                                 color: theme.panel; border.color: theme.border
                                 Column {
                                     id: factCol
@@ -376,20 +381,20 @@ Rectangle {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    Chip {
+                                    Badge {
                                         fontSize: 10; strong: true
                                         tone: modelData.priority === "immediate" ? theme.bad : modelData.priority === "short_term" ? theme.warn : theme.cpu
                                         text: modelData.priority === "immediate" ? qsTr("NOW") : modelData.priority === "short_term" ? qsTr("SOON") : qsTr("LATER")
                                     }
                                     PlainText { text: modelData.title || ""; color: theme.text; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                                    Chip { visible: !!modelData.impact; tone: theme.good; fontSize: 11; text: modelData.impact || ""; Layout.maximumWidth: 320 }
+                                    Badge { visible: !!modelData.impact; tone: theme.good; fontSize: 11; text: modelData.impact || ""; Layout.maximumWidth: 320 }
                                 }
                                 PlainText { visible: !!modelData.rationale; text: modelData.rationale || ""; color: theme.dim; font.pixelSize: 13; lineHeight: 1.25; Layout.fillWidth: true; wrapMode: Text.Wrap }
                                 Rectangle {
                                     visible: !!modelData.command
                                     Layout.fillWidth: true
                                     implicitHeight: cmd.implicitHeight + 20
-                                    radius: Math.min(6, theme.radius)
+                                    radius: theme.radiusMd
                                     color: theme.graphBack; border.color: theme.border
                                     PlainText {
                                         id: cmd
@@ -397,11 +402,11 @@ Rectangle {
                                         text: modelData.command || ""
                                         color: theme.text; font.family: "monospace"; font.pixelSize: 12; wrapMode: Text.WrapAnywhere
                                     }
-                                    Chip {
+                                    UiButton {
                                         id: copyCmd
                                         property bool copied: false
                                         anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 8 }
-                                        clickable: true; fontSize: 11
+                                        implicitHeight: 24; fontSize: 11
                                         text: copied ? qsTr("Copied") : qsTr("Copy")
                                         tip: qsTr("Read it before you run it")
                                         onClicked: { diagnoser.copyText(modelData.command); copied = true }
@@ -429,17 +434,17 @@ Rectangle {
                         visible: root.hasReport
                         Layout.topMargin: 6
                         spacing: 8
-                        Chip {
-                            clickable: true; strong: true; text: qsTr("Save as HTML…")
+                        UiButton {
+                            text: qsTr("Save as HTML…")
                             onClicked: {
                                 saveDialog.selectedFile = saveDialog.currentFolder + "/" + diagnoser.suggestedFileName()
                                 saveDialog.open()
                             }
                         }
-                        Chip {
+                        UiButton {
                             id: copyMd
                             property bool copied: false
-                            clickable: true; text: copied ? qsTr("Copied") : qsTr("Copy as Markdown")
+                            text: copied ? qsTr("Copied") : qsTr("Copy as Markdown")
                             onClicked: { diagnoser.copyText(diagnoser.markdown()); copied = true }
                         }
                         PlainText {

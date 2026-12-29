@@ -27,6 +27,8 @@ ApplicationWindow {
     property bool helpVisible: false
     // Single keys belong to a text box while one has focus (the process filter).
     readonly property bool shortcutsFree: !addDialog.visible && !elevateDialog.visible && !alertsOverlay.visible && !(win.activeFocusItem instanceof TextInput)
+    // Space and Esc belong to a button while Tab has put the focus ring on it.
+    readonly property bool onButton: win.activeFocusItem !== null && win.activeFocusItem.visualFocus === true
     property string page: startPage
     readonly property var pages: [
         { id: "overview", label: qsTr("Overview"), key: "O" },
@@ -54,7 +56,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: !addDialog.visible && !elevateDialog.visible
         onActivated: {
-            if (win.activeFocusItem instanceof TextInput) win.activeFocusItem.focus = false
+            if (win.activeFocusItem instanceof TextInput || win.onButton && !alertsOverlay.visible) win.activeFocusItem.focus = false
             else if (alertsOverlay.visible) alertsOverlay.close()
             else if (win.helpVisible) win.helpVisible = false
             else win.page = "overview"
@@ -78,7 +80,7 @@ ApplicationWindow {
     Shortcut { sequence: "Right"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && win.shortcutsFree; onActivated: historyView.pan(1) }
     Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: win.page === "history" && win.shortcutsFree; onActivated: historyView.exportCsv() }
     Shortcut {
-        sequence: "Tab"; context: Qt.ApplicationShortcut
+        sequence: "Ctrl+Tab"; context: Qt.ApplicationShortcut
         enabled: win.shortcutsFree
         onActivated: {
             var ids = win.pages.map(function (p) { return p.id })
@@ -86,7 +88,7 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: if (win.host) win.host.paused = !win.host.paused }
+    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree && !win.onButton; onActivated: if (win.host) win.host.paused = !win.host.paused }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: if (win.host) win.host.reconnect() }
     Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: processes.cycleSort() }
     Shortcut { sequence: "J"; context: Qt.ApplicationShortcut; enabled: win.shortcutsFree; onActivated: backend.currentIndex = (backend.currentIndex + 1) % backend.hosts.length }
@@ -158,6 +160,8 @@ ApplicationWindow {
         RowLayout {
             anchors.fill: parent
             spacing: 0
+            // Tab stays inside whatever covers the page.
+            enabled: !alertsOverlay.visible && !win.helpVisible
 
             // ---------------------------------------------------- sidebar
             Rectangle {
@@ -191,10 +195,15 @@ ApplicationWindow {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredHeight: 32
-                            radius: Math.min(6, theme.radius)
+                            radius: theme.radiusMd
                             color: win.page === modelData.id ? theme.selected : pageHover.hovered ? theme.hover : "transparent"
                             HoverHandler { id: pageHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: win.page = pageRow.modelData.id }
+                            Pressable {
+                                label: pageRow.modelData.label
+                                selected: win.page === pageRow.modelData.id
+                                onActivated: win.page = pageRow.modelData.id
+                            }
                             Rectangle {
                                 visible: win.page === pageRow.modelData.id
                                 width: 3; height: 16; radius: 1.5
@@ -227,7 +236,7 @@ ApplicationWindow {
                             readonly property var watts: win.hostWatts(modelData)
                             Layout.fillWidth: true
                             Layout.preferredHeight: 50
-                            radius: Math.min(8, theme.radius)
+                            radius: theme.radiusMd
                             color: current ? theme.selected : hover.hovered ? theme.hover : "transparent"
                             // Red while thermally hot, whether or not it's on screen.
                             border.color: win.hostHot(modelData) ? theme.bad : current ? theme.accent : "transparent"
@@ -236,7 +245,20 @@ ApplicationWindow {
                             // Right-click: watch this host as root, or stop.
                             TapHandler {
                                 acceptedButtons: Qt.RightButton
-                                onTapped: function (point) { hostMenu.popup(); hostMenu.target = hostRow.modelData }
+                                onTapped: { hostMenu.openFor(hostRow.modelData, hostRow.index); hostMenu.popup() }
+                            }
+                            Pressable {
+                                label: hostRow.modelData.name + ", " + win.statusText(hostRow.modelData)
+                                selected: hostRow.current
+                                onActivated: backend.currentIndex = hostRow.index
+                                // The Menu key, or Shift+F10, is the keyboard's right-click.
+                                Keys.onPressed: function (event) {
+                                    if (event.key !== Qt.Key_Menu && !(event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) return
+                                    event.accepted = true
+                                    hostMenu.openFor(hostRow.modelData, hostRow.index)
+                                    var at = hostRow.mapToItem(page, 12, hostRow.height)
+                                    hostMenu.popup(page, at.x, at.y)
+                                }
                             }
                             RowLayout {
                                 anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
@@ -249,12 +271,12 @@ ApplicationWindow {
                                         spacing: 5
                                         Layout.fillWidth: true
                                         PlainText { text: hostRow.modelData.name; color: theme.text; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-                                        Chip {
+                                        Badge {
                                             visible: hostRow.modelData.elevated
                                             implicitHeight: 17; fontSize: 10
                                             text: qsTr("root"); tone: theme.warn
                                         }
-                                        Chip {
+                                        Badge {
                                             visible: hostRow.temp !== null
                                             implicitHeight: 17; fontSize: 10; strong: true
                                             text: F.temp(hostRow.temp)
@@ -274,8 +296,7 @@ ApplicationWindow {
                                             verticalAlignment: Text.AlignVCenter
                                             HoverHandler { id: removeHover; cursorShape: Qt.PointingHandCursor }
                                             TapHandler { onTapped: backend.removeHost(hostRow.index) }
-                                            ToolTip.visible: removeHover.hovered
-                                            ToolTip.text: qsTr("Remove from dashboard")
+                                            UiToolTip { visible: removeHover.hovered; text: qsTr("Remove from dashboard") }
                                         }
                                     }
                                     PlainText {
@@ -293,11 +314,10 @@ ApplicationWindow {
                         }
                     }
 
-                    Chip {
+                    UiButton {
                         Layout.fillWidth: true
                         Layout.topMargin: 2
-                        implicitHeight: 30
-                        clickable: true
+                        implicitHeight: 32
                         text: qsTr("+ Add host")
                         tip: qsTr("Add a host (Ctrl+N)")
                         onClicked: addDialog.openFresh()
@@ -311,16 +331,17 @@ ApplicationWindow {
                         Layout.topMargin: 18
                         spacing: 6
                         PlainText { text: qsTr("Alerts"); color: theme.dim; font.pixelSize: 11; font.weight: Font.DemiBold }
-                        Chip {
+                        Badge {
                             visible: sideAlerts.active > 0
                             implicitHeight: 18; fontSize: 10; strong: true
                             tone: theme.warn
                             text: sideAlerts.active
                         }
                         Item { Layout.fillWidth: true }
-                        Chip {
+                        UiButton {
+                            variant: "ghost"
                             implicitHeight: 22; fontSize: 11
-                            clickable: true
+                            leftPadding: 8; rightPadding: 8
                             text: qsTr("Expand")
                             tip: qsTr("Every alert, and Diagnose with AI (F)")
                             onClicked: alertsOverlay.open(null)
@@ -398,26 +419,26 @@ ApplicationWindow {
                             color: theme.dim; font.pixelSize: 12
                         }
                     }
-                    Chip {
+                    Badge {
                         visible: header.health !== null
                         dot: true; strong: true; fontSize: 11
                         text: header.health ? header.health.label : ""
                         tone: header.health ? header.health.tone : "transparent"
                         tip: win.hasData && (win.sample.throttling || []).length ? qsTr("Throttling: %1").arg(win.sample.throttling.join(", ")) : ""
                     }
-                    Chip {
+                    Badge {
                         visible: !F.missing(header.cpuTemp) && header.width > 640
                         fontSize: 11; strong: true
                         text: qsTr("CPU %1").arg(F.temp(header.cpuTemp))
                         tone: header.cpuTemp >= 60 ? S.heat(header.cpuTemp, theme) : "transparent"
                     }
-                    Chip {
+                    Badge {
                         visible: !F.missing(header.gpuTemp) && header.width > 640
                         fontSize: 11; strong: true
                         text: qsTr("GPU %1").arg(F.temp(header.gpuTemp))
                         tone: header.gpuTemp >= 60 ? S.heat(header.gpuTemp, theme) : "transparent"
                     }
-                    Chip {
+                    Badge {
                         visible: header.watts !== null && header.width > 700
                         fontSize: 11; strong: true
                         text: F.watts(header.watts)
@@ -427,15 +448,14 @@ ApplicationWindow {
                         text: qsTr("up %1").arg(F.duration(win.sample.uptime))
                         color: theme.dim; font.pixelSize: 12
                     }
-                    Chip {
+                    UiButton {
                         visible: win.live(win.host)
-                        clickable: true
                         text: win.host && win.host.paused ? qsTr("Resume") : qsTr("Pause")
                         tone: win.host && win.host.paused ? theme.warn : "transparent"
                         tip: qsTr("Hold the numbers still (Space)")
                         onClicked: win.host.paused = !win.host.paused
                     }
-                    Chip {
+                    Badge {
                         dot: true
                         dotColor: win.statusColor(win.host)
                         text: win.statusText(win.host)
@@ -604,39 +624,37 @@ ApplicationWindow {
         Menu {
             id: hostMenu
             property var target: null
-            Material.theme: theme.dark ? Material.Dark : Material.Light
-            Material.accent: theme.accent
-            MenuItem {
+            property int targetIndex: -1
+            function openFor(host, index) { target = host; targetIndex = index }
+            padding: 4
+            background: Rectangle { implicitWidth: 208; color: theme.panel; border.color: theme.border; radius: theme.radiusMd }
+            UiMenuItem {
                 text: hostMenu.target && hostMenu.target.elevated ? qsTr("Stop watching as root") : qsTr("Watch as root…")
                 onTriggered: {
                     if (hostMenu.target.elevated) hostMenu.target.dropElevation()
                     else elevateDialog.openFor(hostMenu.target)
                 }
             }
-            MenuItem {
+            UiMenuItem {
                 text: qsTr("Reconnect")
                 onTriggered: hostMenu.target.reconnect()
+            }
+            UiMenuItem {
+                text: qsTr("Remove from dashboard")
+                destructive: true
+                enabled: backend.hosts.length > 1
+                // The list may have changed while the menu was open.
+                onTriggered: if (backend.hosts[hostMenu.targetIndex] === hostMenu.target) backend.removeHost(hostMenu.targetIndex)
             }
         }
 
         // The sudo password for one host. It goes to sudo over the same ssh
         // connection and is kept in memory for this session only.
-        Dialog {
+        UiDialog {
             id: elevateDialog
             property var target: null
-            anchors.centerIn: parent
             width: 480
-            modal: true
             title: target ? qsTr("Watch %1 as root").arg(target.name) : ""
-            Material.theme: theme.dark ? Material.Dark : Material.Light
-            Material.accent: theme.accent
-            Material.background: theme.panelRaised
-            background: Rectangle { color: theme.panelRaised; border.color: theme.border; radius: theme.radius }
-            header: PlainText {
-                text: elevateDialog.title
-                color: theme.text; font.pixelSize: 18; font.weight: Font.DemiBold
-                leftPadding: 24; topPadding: 20; bottomPadding: 6
-            }
             function openFor(host) {
                 target = host
                 passwordField.text = ""
@@ -659,8 +677,9 @@ ApplicationWindow {
             ColumnLayout {
                 width: parent.width
                 spacing: 10
-                TextField {
+                UiInput {
                     id: passwordField
+                    invalid: !!elevateDialog.target && elevateDialog.target.elevationError !== ""
                     Layout.fillWidth: true
                     echoMode: TextInput.Password
                     placeholderText: qsTr("sudo password on this host")
@@ -686,45 +705,19 @@ ApplicationWindow {
                     text: qsTr("The agent runs through sudo, which opens what only root can read: power and clocks on a Mac (powermetrics), Intel's RAPL power, and every user's GPU use. The password goes to sudo over this host's ssh connection, is kept in memory until you quit or stop, and is never saved. A wrong password counts as one failed sudo attempt.")
                 }
             }
-            footer: DialogButtonBox {
-                Material.background: "transparent"
-                Button { text: qsTr("Cancel"); flat: true; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
-                Button {
-                    text: qsTr("Watch as root")
-                    highlighted: true
-                    enabled: passwordField.text !== "" && !(elevateDialog.target && elevateDialog.target.elevating)
-                    DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                    onClicked: elevateDialog.submit()
-                }
+            footer: DialogButtons {
+                action: qsTr("Watch as root")
+                ready: passwordField.text !== "" && !(elevateDialog.target && elevateDialog.target.elevating)
+                onCancelled: elevateDialog.close()
+                onConfirmed: elevateDialog.submit()
             }
         }
 
-        Dialog {
+        UiDialog {
             id: addDialog
-            anchors.centerIn: parent
             width: 460
-            modal: true
             title: qsTr("Add a host")
-            // Popups do not inherit these from the window.
-            Material.theme: theme.dark ? Material.Dark : Material.Light
-            Material.accent: theme.accent
-            Material.background: theme.panelRaised
             property string error: ""
-
-            // A plain card like the panels, rather than Material's elevated
-            // surface, so it matches the window and draws the same anywhere.
-            background: Rectangle {
-                color: theme.panelRaised
-                border.color: theme.border
-                radius: theme.radius
-            }
-            header: PlainText {
-                text: addDialog.title
-                color: theme.text
-                font.pixelSize: 18
-                font.weight: Font.DemiBold
-                leftPadding: 24; topPadding: 20; bottomPadding: 6
-            }
 
             function openFresh() {
                 error = ""
@@ -744,8 +737,10 @@ ApplicationWindow {
             ColumnLayout {
                 width: parent.width
                 spacing: 10
-                TextField {
+                UiInput {
                     id: hostField
+                    invalid: addDialog.error !== ""
+                    onTextChanged: addDialog.error = ""
                     Layout.fillWidth: true
                     placeholderText: qsTr("SSH alias, hostname, or user@host")
                     onAccepted: addDialog.submit()
@@ -773,19 +768,11 @@ ApplicationWindow {
 
             // Add is an action, not Accept, so a refused name keeps the
             // dialog open with the reason shown.
-            footer: DialogButtonBox {
-                Material.background: "transparent"
-                Button {
-                    text: qsTr("Cancel")
-                    flat: true
-                    DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-                }
-                Button {
-                    text: qsTr("Add")
-                    highlighted: true
-                    DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                    onClicked: addDialog.submit()
-                }
+            footer: DialogButtons {
+                action: qsTr("Add")
+                ready: hostField.text.trim() !== ""
+                onCancelled: addDialog.close()
+                onConfirmed: addDialog.submit()
             }
         }
 
@@ -793,13 +780,13 @@ ApplicationWindow {
         Rectangle {
             anchors.fill: parent
             visible: win.helpVisible
-            color: Qt.rgba(0, 0, 0, theme.dark ? 0.6 : 0.3)
+            color: Qt.rgba(0, 0, 0, 0.5)
             TapHandler { onTapped: win.helpVisible = false }
             Rectangle {
                 anchors.centerIn: parent
                 width: 420
                 height: helpColumn.implicitHeight + 40
-                color: theme.panelRaised
+                color: theme.panel
                 border.color: theme.border
                 radius: theme.radius
                 ColumnLayout {
@@ -814,9 +801,10 @@ ApplicationWindow {
                             ["Backspace", qsTr("History: zoom out (drag a graph to zoom in)")],
                             ["←  →", qsTr("History: move the zoomed span")],
                             ["E", qsTr("History: export the span as CSV")],
-                            ["Tab", qsTr("Next page")],
+                            ["Ctrl Tab", qsTr("Next page")],
+                            ["Tab", qsTr("Move to the next button; Space or Enter presses it")],
                             ["F", qsTr("Alerts and Diagnose with AI")],
-                            ["Esc", qsTr("Close alerts, back to the overview, or leave the filter box")],
+                            ["Esc", qsTr("Close alerts, back to the overview, or leave a button or the filter")],
                             ["Ctrl 1–9", qsTr("Show host 1 to 9")],
                             ["Ctrl N", qsTr("Add a host")],
                             ["J / K", qsTr("Next / previous host")],
@@ -833,7 +821,7 @@ ApplicationWindow {
                             Rectangle {
                                 Layout.preferredWidth: 78
                                 Layout.preferredHeight: 24
-                                radius: Math.min(4, theme.radius)
+                                radius: theme.radiusSm
                                 color: theme.track
                                 PlainText { anchors.centerIn: parent; text: modelData[0]; color: theme.text; font.pixelSize: 12; font.family: "monospace" }
                             }

@@ -64,43 +64,30 @@ Panel {
         parent: root
         anchors { right: parent.right; rightMargin: 16; top: parent.top; topMargin: 8 }
         spacing: 8
-        Rectangle {
-            width: 220; height: 26
-            radius: Math.min(height / 2, theme.radius)
-            color: theme.panelRaised
-            border.color: filterInput.activeFocus ? theme.accent : theme.border
-            TextInput {
-                id: filterInput
-                anchors { fill: parent; leftMargin: 10; rightMargin: 24 }
-                verticalAlignment: TextInput.AlignVCenter
-                color: theme.text
-                selectionColor: theme.accent
-                selectedTextColor: theme.accentForeground
-                font.pixelSize: 12
-                clip: true
-                // Enter or Esc hands the keys back to the shortcuts.
-                onAccepted: focus = false
-                PlainText {
-                    visible: filterInput.text === "" && !filterInput.activeFocus
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Filter by name, script or PID")
-                    color: theme.faint; font.pixelSize: 12
-                }
-            }
-            PlainText {
+        UiInput {
+            id: filterInput
+            width: 220; implicitHeight: 28
+            leftPadding: 10; rightPadding: 28
+            font.pixelSize: 12
+            placeholderText: qsTr("Filter by name, script or PID")
+            // Enter or Esc hands the keys back to the shortcuts.
+            onAccepted: focus = false
+            UiButton {
                 visible: filterInput.text !== ""
-                anchors { right: parent.right; rightMargin: 9; verticalCenter: parent.verticalCenter }
+                variant: "ghost"
+                anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                implicitHeight: 20
+                leftPadding: 0; rightPadding: 0
+                fontSize: 15
                 text: "×"
-                color: clearHover.hovered ? theme.text : theme.dim
-                font.pixelSize: 15
-                HoverHandler { id: clearHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: filterInput.text = "" }
+                Accessible.name: qsTr("Clear the filter")
+                onClicked: filterInput.text = ""
             }
         }
-        Chip {
+        UiButton {
             text: qsTr("GPU only")
-            clickable: true
-            checked: root.gpuOnly
+            selectable: true
+            selected: root.gpuOnly
             onClicked: root.gpuOnly = !root.gpuOnly
             tip: qsTr("Only processes using the GPU or its memory")
         }
@@ -126,6 +113,12 @@ Panel {
                     font.weight: Font.DemiBold
                     horizontalAlignment: modelData.align
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.sortKey = modelData.key }
+                    Pressable {
+                        label: qsTr("Sort by %1").arg(modelData.label)
+                        selected: root.sortKey === modelData.key
+                        corner: theme.radiusSm
+                        onActivated: root.sortKey = modelData.key
+                    }
                 }
             }
         }

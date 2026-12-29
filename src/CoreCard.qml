@@ -20,7 +20,7 @@ Rectangle {
 
     color: theme.panelRaised
     border.color: theme.border
-    radius: Math.min(6, theme.radius)
+    radius: theme.radiusMd
     implicitHeight: 128
 
     ColumnLayout {

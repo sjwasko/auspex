@@ -147,33 +147,25 @@ Flickable {
             spacing: 8
             Repeater {
                 model: root.gpuList
-                delegate: Chip {
+                delegate: UiButton {
                     required property var modelData
                     implicitHeight: 30
-                    clickable: true
-                    checked: modelData.id === root.gpuId
+                    selectable: true
+                    selected: modelData.id === root.gpuId
                     text: qsTr("%1 · %2").arg(modelData.host).arg(modelData.name || modelData.vendor)
                     onClicked: root.gpuId = modelData.id
                 }
             }
             Item { width: 16; height: 30 }
-            Repeater {
-                model: root.ranges
-                delegate: Chip {
-                    required property var modelData
-                    required property int index
-                    implicitHeight: 30
-                    clickable: true
-                    checked: index === root.rangeIndex && !root.zoomed
-                    text: modelData.label
-                    onClicked: root.setRange(index)
-                }
+            Segmented {
+                model: root.ranges.map(function (r, i) { return { id: i, label: r.label } })
+                current: root.zoomed ? -1 : root.rangeIndex
+                onPicked: function (id) { root.setRange(id) }
             }
             Item { width: 16; height: 30 }
-            Chip {
+            UiButton {
                 visible: root.gpuId >= 0
                 implicitHeight: 30
-                clickable: true
                 text: qsTr("Export CSV")
                 tip: qsTr("Save this span as CSV (E)")
                 onClicked: root.exportCsv()
@@ -312,9 +304,11 @@ Flickable {
                     anchors.verticalCenter: parent.verticalCenter
                     radius: 2
                     color: E.tone(lane.hovered, theme)
-                    ToolTip.visible: visible
-                    ToolTip.delay: 200
-                    ToolTip.text: lane.hovered ? E.title(lane.hovered) + "\n" + F.when(lane.hovered.start) + " · " + E.span(lane.hovered, Date.now()) : ""
+                    UiToolTip {
+                        visible: lane.hovered !== null
+                        delay: 200
+                        text: lane.hovered ? E.title(lane.hovered) + "\n" + F.when(lane.hovered.start) + " · " + E.span(lane.hovered, Date.now()) : ""
+                    }
                 }
             }
         }

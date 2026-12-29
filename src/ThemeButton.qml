@@ -2,9 +2,9 @@ import QtQuick
 
 // Sun, moon, or a half-lit disc for "follow the system". A click (or T)
 // moves system → light → dark.
-Chip {
+UiButton {
     id: button
-    clickable: true
+    leftPadding: 0; rightPadding: 0
     implicitWidth: implicitHeight
     tip: (theme.mode === "light" ? qsTr("Theme: light") : theme.mode === "dark" ? qsTr("Theme: dark")
           : theme.dark ? qsTr("Theme: system (dark now)") : qsTr("Theme: system (light now)")) + qsTr(" · T to change")
@@ -12,8 +12,9 @@ Chip {
 
     Canvas {
         id: icon
+        anchors.centerIn: parent
         width: 14; height: 14
-        readonly property color ink: button.hovered ? theme.text : theme.dim
+        readonly property color ink: button.ink
         onInkChanged: requestPaint()
         Connections { target: theme; function onPaletteChanged() { icon.requestPaint() } }
         onPaint: {

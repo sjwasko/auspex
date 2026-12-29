@@ -176,12 +176,13 @@ Omarchy theme. Corners follow Hyprland's rounding, or 8 px when it's 0.
 | Key | Action |
 |---|---|
 | `O` `C` `G` `H` | Overview, CPU, GPU or History |
-| `Tab` / `Esc` | Next page / back to the overview (or close Alerts) |
+| `Ctrl+Tab` / `Esc` | Next page / back to the overview (or close Alerts) |
+| `Tab`, then `Space` or `Enter` | Move to the next button or row, and press it |
 | `F` | Alerts, full window; `↑` `↓` pick, `Enter` diagnoses |
 | `T` | Theme: system, light, dark |
 | `Ctrl`+`1`–`9`, `J` / `K` | Choose a host |
 | `Ctrl`+`N` | Add a host |
-| Right-click a host | Reconnect, watch as root, or stop |
+| Right-click a host (or `Menu` / `Shift+F10` on it) | Reconnect, watch as root or stop, or remove it |
 | `Space` | Pause the numbers (history keeps recording) |
 | `S` | Change the process sort |
 | `R` | Reconnect now |
