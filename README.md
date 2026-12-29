@@ -58,7 +58,7 @@ launcher entry, icon and user service.
 (needs Docker), then:
 
 ```sh
-sudo apt install ./dist/auspex_0.2.1-1~ubuntu24.04_amd64.deb
+sudo apt install ./dist/auspex_0.2.3-1~ubuntu24.04_amd64.deb
 ```
 
 **macOS:** on a Mac with `brew install qt`, `bin/macos` builds `auspex.app`
